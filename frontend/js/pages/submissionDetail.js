@@ -56,15 +56,20 @@ export function essayDetail(s, { student = '', backHref = '#/history', backText 
   blocks.push(card('', h2('pencil', 'Bài làm'),
     h('div', { class: 'sd-box' }, s.text ? h('pre', null, s.text) : h('p', { class: 'empty' }, '(Không có nội dung)'))));
 
-  // BREAKDOWN — Chi tiết điểm: bản này AI trả điểm mạnh / điểm yếu thay cho tiêu chí
-  const good = (ai && ai.strengths) || [], bad = (ai && ai.weaknesses) || [];
-  if (good.length || bad.length) blocks.push(card('', h2('list-checks', 'Chi tiết điểm theo tiêu chí', 'mb4'),
-    h('div', { class: 'sd-crit' },
-      good.length ? h('div', null, h('div', { class: 'row' }, h('p', null, 'Điểm mạnh')), h('p', { class: 'cm' }, good.join('\n'))) : null,
-      bad.length ? h('div', null, h('div', { class: 'row' }, h('p', null, 'Cần cải thiện')), h('p', { class: 'cm' }, bad.join('\n'))) : null)));
-
-  // NHẬN XÉT CHUNG
-  if (ai && ai.feedback) blocks.push(card('', h2('bot', 'Nhận xét của AI'), h('div', { class: 'sd-text' }, ai.feedback)));
+  // Mỗi lần chấm AI là MỘT mục riêng (chấm lại bằng model khác chỉ thêm, không ghi đè lần trước). Bài cũ chỉ có s.ai → coi là một lần.
+  const grades = Array.isArray(s.aiGrades) && s.aiGrades.length ? s.aiGrades : (ai ? [ai] : []);
+  const many = grades.length > 1;
+  grades.forEach((g, i) => {
+    const tag = many ? ` — lần ${i + 1}${g.model ? ` · ${g.model}` : ''}${g.score != null ? ` · ${g.score}/${s.max}` : ''}` : '';
+    const good = g.strengths || [], bad = g.weaknesses || [];
+    // BREAKDOWN — Chi tiết điểm: bản này AI trả điểm mạnh / điểm yếu thay cho tiêu chí
+    if (good.length || bad.length) blocks.push(card('', h2('list-checks', 'Chi tiết điểm theo tiêu chí' + tag, 'mb4'),
+      h('div', { class: 'sd-crit' },
+        good.length ? h('div', null, h('div', { class: 'row' }, h('p', null, 'Điểm mạnh')), h('p', { class: 'cm' }, good.join('\n'))) : null,
+        bad.length ? h('div', null, h('div', { class: 'row' }, h('p', null, 'Cần cải thiện')), h('p', { class: 'cm' }, bad.join('\n'))) : null)));
+    // NHẬN XÉT CHUNG
+    if (g.feedback) blocks.push(card('', h2('bot', 'Nhận xét của AI' + tag), h('div', { class: 'sd-text' }, g.feedback)));
+  });
 
   // LỜI GIẢI MẪU (chỉ hiện khi đã chấm)
   if (graded && s.snapshot && s.snapshot.modelAnswer) blocks.push(card('green', h2('lightbulb', 'Lời giải mẫu', 'green'), h('div', { class: 'sd-prose ok' }, richOrHtml(s.snapshot.modelAnswer))));

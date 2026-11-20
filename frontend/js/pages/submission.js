@@ -86,9 +86,11 @@ function essayExtras(s, set, aiInfo) {
 /** Chấm bằng AI: chọn nhà cung cấp/model cho riêng lần này (mặc định theo Cài đặt). */
 function aiGradePanel(s, set, info) {
   const lab = (p) => (info ? (info.providers.find((x) => x.id === p) || { label: p }).label : p);
-  const result = s.ai ? h('div', null,
-    h('p', null, h('b', null, `${s.ai.score}/${s.max}`), ' · ', `${s.ai.keyName ? s.ai.keyName + ' — ' : ''}${s.ai.provider ? lab(s.ai.provider) + ' · ' : ''}${s.ai.model}`, s.ai.promptName ? ` · prompt “${s.ai.promptName}”` : '', s.ai.fallbackFrom ? h('small', { class: 'muted' }, ` (model ${s.ai.fallbackFrom} quá tải, đã tự chuyển)`) : null),
-  ) : null;
+  // Mỗi lần chấm là một dòng riêng — chấm lại chỉ THÊM dòng mới, các lần trước giữ nguyên.
+  const grades = Array.isArray(s.aiGrades) && s.aiGrades.length ? s.aiGrades : (s.ai ? [s.ai] : []);
+  const result = grades.length ? h('div', { class: 'stack' }, ...grades.map((g, i) => h('p', null,
+    grades.length > 1 ? h('span', { class: 'muted' }, `Lần ${i + 1}: `) : null,
+    h('b', null, `${g.score}/${s.max}`), ' · ', `${g.keyName ? g.keyName + ' — ' : ''}${g.provider ? lab(g.provider) + ' · ' : ''}${g.model}`, g.promptName ? ` · prompt “${g.promptName}”` : '', g.at ? h('small', { class: 'muted' }, ` · ${new Date(g.at).toLocaleString('vi-VN')}`) : null, g.fallbackFrom ? h('small', { class: 'muted' }, ` (model ${g.fallbackFrom} quá tải, đã tự chuyển)`) : null))) : null;
   const card = (...kids) => h('div', { class: 'card stack' }, h('h3', null, 'Chấm bằng AI'), result, ...kids);
   if (!info) return card(h('p', { class: 'muted' }, 'Không tải được cấu hình AI. Thử tải lại trang.'));
   const ready = info.providers.filter((p) => p.enabled !== false && (info.vault.items[p.id] || {}).keySet);
@@ -112,7 +114,7 @@ function aiGradePanel(s, set, info) {
     const r = await post(`/api/submissions/${s.id}/ai-grade`, { provider: cur, model: (modelEl.value || '').trim() || undefined }, { timeout: 70000 });
     toast('AI đã chấm xong', 'ok'); set(r.submission);
   }));
-  return card(row, h('p', { class: 'muted' }, s.shareId ? 'Dùng API key của bạn. Chỉ chấm được MỘT lần — chọn nhà cung cấp/model rồi bấm chấm.' : s.ai ? 'Chấm lại sẽ ghi đè kết quả AI trước đó.' : 'Mặc định dùng nhà cung cấp/model trong Cài đặt; chọn khác nếu muốn thử.'));
+  return card(row, h('p', { class: 'muted' }, s.shareId ? 'Dùng API key của bạn. Chỉ chấm được MỘT lần — chọn nhà cung cấp/model rồi bấm chấm.' : s.ai ? 'Chấm lại bằng model khác sẽ THÊM một nhận xét mới; các lần chấm trước vẫn được giữ. Điểm hiển thị là của lần chấm mới nhất.' : 'Mặc định dùng nhà cung cấp/model trong Cài đặt; chọn khác nếu muốn thử.'));
 }
 
 

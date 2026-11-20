@@ -16,6 +16,7 @@ const { encryptText, decryptText, deriveKey } = require('../crypto');
 const TYPES = { essay: 'essays', quiz: 'quizzes', flashcard: 'flashcards' };
 const MAX_SUBS_IN_INDEX = 1000;
 const MAX_SHARE_RESULTS = 4000;   // số kết quả tối đa lưu trong 1 bài chia sẻ
+const MAX_AI_GRADES = 20;          // số lần chấm AI tối đa cho mỗi bài tự luận (mỗi lần chấm là MỘT mục mới, không ghi đè lần trước)
 const MAX_ANALYSES = 5;            // số lần phân tích AI tối đa cho mỗi bài nộp trắc nghiệm
 const ANALYSIS_COOLDOWN_MS = 30000; // giãn cách giữa 2 lần phân tích của cùng một bài nộp
 
@@ -130,7 +131,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     } else {
       const text = String(input.text || '').slice(0, 30000);
       if (!text.trim()) throw new HttpError(400, 'Bài làm đang trống', 'VALIDATION');
-      Object.assign(sub, { text, max: item.maxScore, suggestion: suggestEssay(item, text), selfScore: null, ai: null, note: '',
+      Object.assign(sub, { text, max: item.maxScore, suggestion: suggestEssay(item, text), selfScore: null, ai: null, aiGrades: [], note: '',
         snapshot: { prompt: item.prompt, modelAnswer: item.modelAnswer, rubric: item.rubric, maxScore: item.maxScore } });
       sub.score = null; pct = null;
     }
@@ -270,7 +271,16 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     ai.at = nowIso();
     if (keyName) ai.keyName = keyName;               // tên AI người dùng đặt — để sau này biết bài này do AI nào chấm
     if (pr && !shared) ai.promptName = pr.name;      // bài chia sẻ: không lộ tên/nội dung prompt của chủ bài
-    const next = await store.update('data', subPath(uid, id), (s) => { if (shared && s.ai) throw already(); s.ai = ai; if (s.selfScore == null) s.score = ai.score; return s; }, { message: `ai-grade ${id}` });
+    // Chấm lại = THÊM một lần chấm mới (model khác / prompt khác), KHÔNG xoá các lần trước. `s.ai` luôn là lần chấm mới nhất (điểm, biểu đồ, "chấm bởi" dùng lần này).
+    const next = await store.update('data', subPath(uid, id), (s) => {
+      if (shared && s.ai) throw already();
+      const hist = Array.isArray(s.aiGrades) ? s.aiGrades.slice() : (s.ai ? [s.ai] : []);   // bài cũ chỉ có s.ai → coi là lần chấm đầu
+      if (hist.length >= MAX_AI_GRADES) throw new HttpError(429, `Đã chấm AI tối đa ${MAX_AI_GRADES} lần cho bài nộp này`, 'LIMIT');
+      ai.id = `ag_${Date.now()}`;
+      s.aiGrades = hist.concat([ai]); s.ai = ai;
+      if (s.selfScore == null) s.score = ai.score;
+      return s;
+    }, { message: `ai-grade ${id}` });
     if (next.score != null) await patchIndexSub(uid, id, next.score, next.max);
     const sidOut = shared || (next.inShare && isId(next.inShare) ? next.inShare : null);   // bài qua link HOẶC bài của chủ bài đã vào lịch sử chia sẻ
     if (sidOut && next.score != null) await setResultScore(sidOut, { id, uid, n: String(wanted.studentName || '').slice(0, 60), at: next.submittedAt, score: next.score, max: next.max, by: aiBy(next.ai) });
@@ -442,7 +452,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
       // Tự luận: KHÔNG chấm lúc nộp. Người làm tự bấm "Chấm bằng AI".
       const text = String(input.text || '').slice(0, 30000);
       if (!text.trim()) throw new HttpError(400, 'Bài làm đang trống', 'VALIDATION');
-      sub = { ...common, type: 'essay', text, score: null, max: item.maxScore, selfScore: null, ai: null, note: '',
+      sub = { ...common, type: 'essay', text, score: null, max: item.maxScore, selfScore: null, ai: null, aiGrades: [], note: '',
         snapshot: { prompt: item.prompt, modelAnswer: item.modelAnswer, rubric: item.rubric, maxScore: item.maxScore } };
       pct = null;
     } else if (shareType(doc) === 'flashcard') {
@@ -522,9 +532,11 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     if (!r || !isId(r.uid)) throw new HttpError(404, 'Không tìm thấy bài nộp', 'NOT_FOUND');
     const sub = await getSubmission(r.uid, id);
     if (sub.shareId !== sid && sub.inShare !== sid) throw new HttpError(404, 'Không tìm thấy bài nộp', 'NOT_FOUND');
-    const { ai, aiAnalyses, note, selfScore, suggestion, ownerId, ...rest } = sub;
-    const aiPub = ai ? { score: ai.score, feedback: ai.feedback, strengths: ai.strengths || [], weaknesses: ai.weaknesses || [], model: ai.model, keyName: ai.keyName || '', at: ai.at } : null;
-    return { submission: { ...rest, ai: aiPub, readOnly: true }, student: r.n || '', mine: r.uid === uid };
+    const { ai, aiGrades, aiAnalyses, note, selfScore, suggestion, ownerId, ...rest } = sub;
+    const pub = (a) => ({ id: a.id, score: a.score, feedback: a.feedback, strengths: a.strengths || [], weaknesses: a.weaknesses || [], model: a.model, keyName: a.keyName || '', at: a.at });
+    const aiPub = ai ? pub(ai) : null;
+    const gradesPub = (Array.isArray(aiGrades) && aiGrades.length ? aiGrades : (ai ? [ai] : [])).map(pub);
+    return { submission: { ...rest, ai: aiPub, aiGrades: gradesPub, readOnly: true }, student: r.n || '', mine: r.uid === uid };
   }
 
   // ───────── Kho riêng tư (repo ACCOUNT) ─────────
