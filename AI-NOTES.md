@@ -20,7 +20,7 @@ Khi cần một màn hình có sẵn ở bản cũ (`views/*.pug`, `public/js/*.
 ## 3. "Lịch sử làm bài" (chia sẻ)
 - Nút nằm **ngay dưới thanh chuông báo hết giờ** (`js/historyBtn.js`, dùng cho cả trắc nghiệm và tự luận).
 - Chủ bài → "Lịch sử làm bài của tất cả sinh viên": thấy **tên + điểm + thời gian** từng người, có ô tìm theo tên, và bấm **"👁 Xem chi tiết"** (hoặc bấm chấm trên biểu đồ) để mở bài làm của họ ở `#/s/<sid>/submission/<id>` (chỉ đọc, giống admin xem `/submissions/:id` ở luyen-thi).
-- Người làm → "Lịch sử làm bài của tôi": CHỈ thấy bài + điểm của chính mình. **Không** có điểm ẩn danh của người khác trên biểu đồ.
+- Người làm → "Lịch sử làm bài của tôi": bảng + xem chi tiết CHỈ của chính mình. Trên **biểu đồ** thấy thêm điểm của mọi người khác **ẩn danh** (chấm mờ, tooltip "Bạn khác (ẩn danh)"; backend không gửi `n`/`id`/`by`/uid). **Điểm của chủ bài** (bài chủ tự làm sau khi bật chia sẻ) cũng nằm trong số đó, không phân biệt với sinh viên. Khi người làm mở lịch sử, backend tự bù bài cũ của chủ bài (`backfillOwner` với tên trống; chủ bài mở lịch sử sau sẽ được điền tên).
 - Bài **chủ bài tự làm** trên bài của mình (sau khi bật chia sẻ) cũng được ghi vào lịch sử chia sẻ (`submission.inShare = <shareId>`, `content.joinOwnShare`; bài cũ được bù khi mở lịch sử / mở chi tiết bài).
 - Bài đã nộp vào bài chia sẻ (`shareId` hoặc `inShare`) **không xoá được** (403 `SHARED_LOCKED`; frontend ẩn nút xoá).
 - Backend: `GET /api/shares/:sid/history` (`content.sharedHistory`) lo phần phân quyền; `GET /api/shares/:sid/submissions/:id` (`content.sharedSubmission`, chỉ chủ bài) trả bài nộp đã lược ghi chú riêng / điểm tự chấm / tên prompt.

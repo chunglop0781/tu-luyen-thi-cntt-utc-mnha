@@ -493,10 +493,24 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
   }
 
   /** Lịch sử + biểu đồ. Chủ bài: thấy TÊN + điểm + id từng bài nộp (mở được chi tiết, chỉ đọc) — như admin của luyen-thi.
-   *  Người làm: CHỈ thấy bài + điểm của chính mình (không thấy điểm / tên người khác, kể cả ẩn danh). */
+   *  Người làm: bảng + chi tiết CHỈ của chính mình; trên BIỂU ĐỒ còn thấy điểm của mọi người khác (kể cả bài chủ bài tự làm)
+   *  nhưng ẩn danh hoàn toàn: không tên, không id, không "chấm bởi", không phân biệt chủ bài với sinh viên. */
   async function sharedHistory(uid, sid, nameFn) {
     let { doc, isOwner } = await loadShare(sid, uid);
     if (isOwner && nameFn && await backfillOwner(uid, doc, nameFn).catch(() => false)) ({ doc, isOwner } = await loadShare(sid, uid));
+    // Người làm mở lịch sử: bù bài chủ bài đã tự làm (nộp sau khi bật chia sẻ) để điểm của chủ bài cũng hiện (ẩn danh).
+    // Tên chủ bài không dùng ở đây (người làm không thấy tên) — để trống, chủ bài mở lịch sử lần sau sẽ được điền tên.
+    if (!isOwner && await backfillOwner(doc.ownerId, doc, async () => '').catch(() => false)) ({ doc, isOwner } = await loadShare(sid, uid));
+    if (isOwner && nameFn) {   // điền tên cho dòng của chính chủ bài nếu trước đó do người làm kích hoạt bù (tên để trống)
+      const blank = (doc.results || []).filter((r) => r && r.uid === uid && !r.n);
+      if (blank.length) {
+        let nm = ''; try { nm = String((await nameFn()) || '').slice(0, 60); } catch { nm = ''; }
+        if (nm) {
+          await store.update('data', sharePath(sid), (d) => { if (!d) return undefined; for (const r of d.results || []) if (r && r.uid === uid && !r.n) r.n = nm; return d; }, { message: `share ${sid}` }).catch(() => {});
+          for (const r of blank) r.n = nm;
+        }
+      }
+    }
     if (isOwner) {   // điểm cũ chưa ghi "chấm bởi" → đọc từ bài nộp rồi lưu lại (tối đa 30 bài mỗi lần)
       const need = (doc.results || []).filter((r) => r && r.score != null && r.by === undefined && isId(r.uid)).slice(0, 30);
       if (need.length) {
@@ -507,10 +521,12 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
       }
     }
     const allResults = (doc.results || []).filter(Boolean);
-    const visible = allResults.filter((r) => isOwner || r.uid === uid);
-    const points = visible.filter((r) => r.score != null).map((r) => {
+    const visible = allResults.filter((r) => isOwner || r.uid === uid);   // bảng + thống kê: người làm chỉ thấy của mình
+    const points = allResults.filter((r) => r.score != null).map((r) => {   // biểu đồ: người làm thấy điểm của tất cả, người khác ẩn danh
       const t = Date.parse(r.at); const max = Number(r.max) || 10, raw = Number(r.score);
-      const pt = { t, s: round2(Math.max(0, Math.min(10, (raw / max) * 10))), raw, max, q: shareType(doc) === 'quiz' ? 1 : 0, m: r.uid === uid ? 1 : 0, id: r.id };
+      const mine = r.uid === uid;
+      const pt = { t, s: round2(Math.max(0, Math.min(10, (raw / max) * 10))), raw, max, q: shareType(doc) === 'quiz' ? 1 : 0, m: mine ? 1 : 0 };
+      if (isOwner || mine) pt.id = r.id;
       if (isOwner) { pt.n = r.n || ''; if (r.by) pt.by = r.by; }
       return pt;
     }).filter((p) => !Number.isNaN(p.t)).sort((a, b) => a.t - b.t).slice(-5000);

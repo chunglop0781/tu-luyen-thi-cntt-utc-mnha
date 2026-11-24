@@ -41,7 +41,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('  ✓
     ok(true, 'mở link khi chưa đăng nhập → bị chuyển sang trang đăng nhập');
     await login(bob, 'bob'); await bob.waitForSelector('.share-landing h2');
     ok((await bob.textContent('.share-landing h2')).includes('Mạng cơ bản'), 'đăng nhập xong → quay lại đúng bài được chia sẻ');
-    ok((await bob.content()).includes('người làm khác thì không thấy gì của bạn') , 'thông báo quyền riêng tư cho người làm');
+    ok((await bob.content()).includes('người làm khác chỉ thấy điểm ẩn danh') , 'thông báo quyền riêng tư cho người làm');
     await bob.click('text=▶ Làm bài'); await bob.waitForSelector('#qxStartBtn'); await bob.click('#qxStartBtn');
     await bob.waitForSelector('#questionContainer .option-letter'); await bob.locator('#questionContainer .option-letter').nth(1).click();
     await bob.$eval('#submitTop', (e) => e.click()); await bob.waitForSelector('#resultSection:not(.hidden)', { timeout: 15000 });
@@ -59,8 +59,8 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('  ✓
     const carol = await newPage(); await carol.goto(WEB + `#/s/${sid}/play`); await carol.waitForSelector('.auth'); await login(carol, 'carol');
     await carol.waitForSelector('#qxStartBtn'); await carol.click('#qxStartBtn'); await carol.waitForSelector('#questionContainer .option-letter'); await carol.$eval('#submitTop', (e) => e.click()); await carol.waitForSelector('#resultSection:not(.hidden)', { timeout: 15000 });
     await carol.goto(WEB + `#/s/${sid}/history`); await carol.waitForSelector('.hc svg circle');
-    ok((await carol.$$('.hc svg circle')).length === 1, 'carol chỉ thấy 1 điểm (của mình), không còn điểm ẩn danh của bob');
-    await carol.locator('.hc svg circle').first().hover(); ok(/Bài của bạn/.test(await carol.textContent('.hc-tip')) && !/BOB|bob/.test(await carol.textContent('.hc-tip')), 'tooltip chỉ nói bài của bạn, không lộ tên');
+    ok((await carol.$$('.hc svg circle')).length >= 2, 'carol thấy điểm của mình + điểm ẩn danh của bob (và chủ bài nếu đã làm)');
+    await carol.locator('.hc svg circle').first().hover(); ok(!/BOB|bob|alice/i.test(await carol.textContent('.hc-tip')), 'tooltip không lộ tên ai');
 
     console.log('Chủ bài (alice)');
     const alice = await newPage(); await alice.goto(WEB); await alice.waitForSelector('.auth'); await login(alice, 'alice'); await alice.waitForSelector('text=Bài của tôi');

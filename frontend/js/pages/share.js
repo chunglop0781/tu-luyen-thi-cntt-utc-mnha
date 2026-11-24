@@ -33,7 +33,7 @@ export async function openShareDialog(item, onChange) {
       h('div', { class: 'row' }, input, copy),
       h('ul', { class: 'muted share-rules' },
         h('li', null, 'Bạn (người tạo) xem được ai đã nộp, điểm và thời gian nộp.'),
-        h('li', null, 'Người làm chỉ xem được bài làm và điểm của chính mình. Chủ bài thấy tên, điểm và mở xem được từng bài đã nộp.'),
+        h('li', null, 'Người làm chỉ xem được bài làm của chính mình; điểm của mọi người (kể cả chủ bài) hiện ẩn danh trên biểu đồ. Chủ bài thấy tên, điểm và mở xem được từng bài đã nộp.'),
         h('li', null, 'Bài đã nộp vào bài chia sẻ không xoá được (điểm nằm trong lịch sử chung).')),
       h('div', { class: 'row between' }, h('a', { class: 'btn', href: `#/s/${sid}/history`, onclick: close }, '📊 Xem lịch sử & biểu đồ'), h('div', { class: 'row' }, off, h('button', { class: 'btn', type: 'button', onclick: close }, 'Đóng')))));
   document.body.append(back);
@@ -55,7 +55,7 @@ export async function sharePage(ctx, sid) {
       h('span', { class: `badge ${essay ? 'essay' : flashcard ? 'flashcard' : 'quiz'}` }, essay ? 'Bài tự luận được chia sẻ' : flashcard ? 'Bộ flashcard được chia sẻ' : 'Bài trắc nghiệm được chia sẻ'),
       h('h2', null, item.title), item.subject ? h('p', { class: 'muted' }, item.subject) : null,
       h('div', { class: 'qx-facts-lite' }, essay ? null : fact(total, flashcard ? 'thẻ' : 'câu hỏi'), flashcard ? null : fact(item.duration === null ? '∞' : item.duration, item.duration === null ? 'không đếm giờ' : 'phút'), fact(flashcard ? 10 : item.maxScore, 'thang điểm')),
-      share.isOwner ? h('p', { class: 'muted' }, 'Đây là bài của bạn — bạn thấy tên từng người đã nộp ở trang lịch sử.') : h('p', { class: 'muted' }, 'Điểm và bài làm của bạn được lưu trong tài khoản của bạn. Chủ bài thấy tên bạn, điểm số và xem được bài bạn đã nộp; người làm khác thì không thấy gì của bạn.'),
+      share.isOwner ? h('p', { class: 'muted' }, 'Đây là bài của bạn — bạn thấy tên từng người đã nộp ở trang lịch sử.') : h('p', { class: 'muted' }, 'Điểm và bài làm của bạn được lưu trong tài khoản của bạn. Chủ bài thấy tên bạn, điểm số và xem được bài bạn đã nộp; người làm khác chỉ thấy điểm ẩn danh của bạn trên biểu đồ, không thấy tên hay bài làm.'),
       essay && !share.isOwner ? h('p', { class: 'muted' }, 'Bài tự luận được AI chấm bằng API key của chính bạn (thêm ở Cài đặt → Nhà cung cấp AI). Bài nộp không xoá được và chỉ chấm một lần.') : null,
       h('div', { class: 'row', style: 'justify-content:center' }, h('a', { class: 'btn primary', href: `#/s/${sid}/play` }, '▶ Làm bài'), h('a', { class: 'btn', href: `#/s/${sid}/history` }, share.isOwner ? '📊 Lịch sử của tất cả người làm' : '📊 Lịch sử & biểu đồ điểm'))));
 }
@@ -69,7 +69,7 @@ export async function sharePlayPage(ctx, sid) {
 }
 
 /** #/s/<id>/history — trang "Lịch sử làm bài" (bố cục chuyển từ views/student/lesson-history.pug của luyen-thi).
- *  Chủ bài: thấy TÊN + điểm từng người đã nộp, mở được chi tiết từng bài (chỉ đọc) + ô tìm theo tên. Người làm: chỉ thấy bài + điểm của CHÍNH MÌNH. */
+ *  Chủ bài: thấy TÊN + điểm từng người đã nộp, mở được chi tiết từng bài (chỉ đọc) + ô tìm theo tên. Người làm: bảng chỉ có bài của mình; biểu đồ có thêm điểm ẩn danh của người khác (kể cả chủ bài). */
 const PAGE_SIZE = 15;
 export async function shareHistoryPage(ctx, sid) {
   imageCtx.share = sid;

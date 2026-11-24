@@ -426,13 +426,14 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     assert.equal((await call('GET', `/api/submissions/${bSub}`, { token: A.accessToken })).status, 404);   // chủ bài không đọc được bài làm
     const ov = (await call('GET', '/api/overview', { token: B.accessToken })).json; assert.equal(ov.shared.length, 1); assert.equal(ov.shared[0].shareId, shareId); assert.equal(ov.items.length, 0);
   });
-  await t('lịch sử: chủ bài thấy TÊN + id từng người; người làm chỉ thấy bài + điểm của CHÍNH MÌNH (không còn điểm ẩn danh của người khác)', async () => {
+  await t('lịch sử: chủ bài thấy TÊN + id từng người; người làm thấy bảng của mình + điểm ẩn danh của người khác (kể cả chủ bài)', async () => {
     const o = (await call('GET', `/api/shares/${shareId}/history`, { token: A.accessToken })).json;
     assert.equal(o.share.isOwner, true); assert.equal(o.stats.students, 2); assert.equal(o.points.length, 2);
     assert.deepEqual(o.points.map((p) => p.n).sort(), ['BOB', 'CAROL']); assert.equal(o.rows.length, 2); assert.ok(o.rows.every((r) => r.n && r.id));
     const b = (await call('GET', `/api/shares/${shareId}/history`, { token: B.accessToken })).json;
-    assert.equal(b.share.isOwner, false); assert.equal(b.points.length, 1); assert.equal(b.points[0].id, bSub); assert.equal(b.points[0].m, 1);
-    assert.ok(b.points.every((p) => p.n === undefined));
+    assert.equal(b.share.isOwner, false); assert.equal(b.points.length, 2); assert.equal(b.points.filter((p) => p.m).length, 1);   // của mình + của Carol (ẩn danh)
+    assert.equal(b.points.find((p) => p.m).id, bSub);
+    assert.ok(b.points.every((p) => p.n === undefined && p.by === undefined)); assert.ok(b.points.filter((p) => !p.m).every((p) => p.id === undefined));
     assert.equal(b.rows.length, 1); assert.equal(b.rows[0].id, bSub); assert.equal(b.rows[0].n, undefined);
     assert.ok(!JSON.stringify(b).includes('carol') && !JSON.stringify(b).toLowerCase().includes('"uid"') && !JSON.stringify(b).includes(C.user.id));
   });
@@ -449,6 +450,11 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     const o = (await call('GET', `/api/shares/${shareId}/history`, { token: A.accessToken })).json;
     assert.ok(o.rows.some((x) => x.id === ownSub && x.m === 1 && x.n), 'bài của chủ bài phải có trong lịch sử'); assert.ok(o.points.some((p) => p.id === ownSub));
     const b = (await call('GET', `/api/shares/${shareId}/history`, { token: B.accessToken })).json; assert.ok(!b.rows.some((x) => x.id === ownSub));
+    // điểm chủ bài hiện cho người làm trên biểu đồ, ẩn danh (không tên / id / chấm bởi), không phân biệt với sinh viên
+    const ownPt = b.points.filter((p) => !p.m); assert.equal(ownPt.length, 2);   // Carol + chủ bài
+    assert.ok(ownPt.every((p) => p.n === undefined && p.id === undefined && p.by === undefined));
+    assert.ok(!JSON.stringify(b).includes(A.user.id) && !JSON.stringify(b).toLowerCase().includes('alice'));
+    const oAgain = (await call('GET', `/api/shares/${shareId}/history`, { token: A.accessToken })).json; assert.ok(oAgain.rows.find((x) => x.id === ownSub).n, 'chủ bài vẫn thấy tên mình');
     const del = await call('DELETE', `/api/submissions/${ownSub}`, { token: A.accessToken }); assert.equal(del.status, 403); assert.equal(del.json.code, 'SHARED_LOCKED');
     assert.equal((await call('GET', `/api/submissions/${ownSub}`, { token: A.accessToken })).status, 200);
   });
