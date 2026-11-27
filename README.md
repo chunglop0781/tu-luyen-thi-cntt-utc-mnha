@@ -58,7 +58,8 @@ Trang **Cài đặt → Kiểm tra kết nối** chạy `/api/health?deep=1` nga
 
 ## Bảo mật & dữ liệu
 - Mật khẩu: **bcryptjs** (băm một chiều, mặc định 10 vòng, tối đa 72 byte). Repo private nên không mã hoá thêm hồ sơ/bài; riêng **API key AI** vẫn mã hoá AES-GCM. Đăng nhập được bằng **tên đăng nhập hoặc email**.
-- Ảnh: **AES-256-GCM**, khoá HKDF từ `ENCRYPTION_KEY`, AAD = id chủ tài khoản ⇒ người khác không giải mã được dù biết id. Không kiểm duyệt (không Cloudinary); chỉ kiểm tra đúng JPEG/PNG/GIF/WebP.
+- Ảnh: **AES-256-GCM**, AAD = id chủ tài khoản ⇒ người khác không giải mã được dù biết id. Ảnh mới (`UTC3`) dùng **khoá riêng của từng tài khoản** (HKDF từ `ENCRYPTION_KEY` + uid); ảnh cũ (`UTC2`, khoá chung) vẫn đọc được. Không kiểm duyệt (không Cloudinary); chỉ kiểm tra đúng JPEG/PNG/GIF/WebP.
+- **Up ảnh thẳng** (khi đặt `GITHUB_APP_ID` + `GITHUB_APP_PRIVATE_KEY`): `POST /api/images/direct-init` cấp khoá riêng + token tạm GitHub App (1 giờ, 1 repo, Contents) → **trình duyệt tự mã hoá** và `PUT` thẳng lên api.github.com → `POST /api/images/direct-done` backend đọc lại, giải thử, đối chiếu mime/kích thước (sai → xoá, 422). Không có App / lỗi hạ tầng → tự dùng `POST /api/images` (qua backend). Xem `HUONG-DAN-CAI-DAT.md`.
 - Ảnh tự sinh `…-image`, `…-image-1`, `…-image-2`… (private + gắn webhook). Giới hạn 200MB/repo (`IMAGE_REPO_LIMIT_MB`), chừa dự phòng 8MB (`IMAGE_REPO_RESERVE_MB`) nên thực tế chuyển repo ở ~192MB. Dung lượng theo dõi bằng sổ `images/pool.json` + `repository.size` từ webhook.
 - Webhook `POST /webhooks/github`: xác thực HMAC-SHA256 (`X-Hub-Signature-256`), nhận `ping`/`push`, làm mới cache các file vừa đổi, cập nhật dung lượng repo ảnh. Sai chữ ký → 401.
 - Dọn commit: giữ `PRUNE_DAYS` (5) ngày; gộp phần cũ thành 1 commit gốc, nội dung HEAD **không đổi** (kiểm tra cây trước khi force-update; nhánh có commit mới giữa chừng thì bỏ lượt). Quá `PRUNE_MAX_REPLAY` commit trong 5 ngày thì chỉ giữ số commit mới nhất đó.

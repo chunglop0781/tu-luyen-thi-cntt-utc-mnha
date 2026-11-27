@@ -2,6 +2,11 @@
 
 Đọc file này TRƯỚC khi sửa frontend hoặc backend.
 
+## 0. QUY TẮC GIAO FILE — làm TỰ ĐỘNG, không chờ chủ dự án nhắc
+Chủ dự án có **2 bản zip**: `luyen-thi-cntt-utc-mnha.zip` (bản chính, thư mục gốc trong zip là `temp/`, ghi chú ở `temp/AI-NOTES.md`) và **bản này** `tu-luyen-thi-cntt-utc-mnha.zip` (thư mục gốc `tu-luyen-thi-cntt-utc-mnha/`).
+Sau MỖI lần sửa code xong (dù nhỏ, dù chỉ sửa ở một bản), **tự đóng gói và đưa lại ĐỦ CẢ 2 file zip đầy đủ** bằng `present_files` — không đưa file lẻ / bản vá, không hỏi lại. Đóng gói giữ nguyên cấu trúc cũ, không kèm `node_modules`: `zip -qr <tên>.zip <thư-mục-gốc> -x '*/node_modules/*'`. Ghi rõ đã sửa gì, test nào đã chạy, phần nào chưa kiểm thử với dịch vụ thật.
+Bản này **không có** Cloudinary / vẽ tay / ảnh kiểm duyệt (mục 1) — tính năng "up ảnh thẳng Cloudinary → GitHub" chỉ làm ở bản chính, đừng chép sang đây nếu chủ dự án không yêu cầu.
+
 ## 1. KHÔNG thêm tính năng "vẽ tay" vào bài tự luận
 Chủ dự án **đã chủ động bỏ** các phần sau của bản cũ `luyen-thi-cntt-utc-mnha` — đừng thêm lại, đừng "làm cho đủ bộ":
 - Tab **"🎨 Vẽ tay (JS Paint)"** (`drawingPad.js`, `drawing-pad.css`, `drawingService`, `drawingUpload.controller`)

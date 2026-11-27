@@ -8,6 +8,7 @@ class FakeGitHub {
     this.owner = owner; this.repos = new Map(); this.hooks = new Map();
     this.clock = () => Date.now(); this.calls = []; this.failures = [];
     this.blobs = new Map();
+    this.appPublicKey = null; this.mints = []; this.tokenRepo = new Map(); this.putAuth = [];   // GitHub App giả: kiểm JWT RS256, token tạm chỉ dùng được cho đúng 1 repo
   }
   ensure(name) {
     if (this.repos.has(name)) return this.repos.get(name);
@@ -34,10 +35,23 @@ class FakeGitHub {
     const body = opts.body ? JSON.parse(opts.body) : {};
     const p = decodeURIComponent(u.pathname); let m;
     const H = opts.headers || {};
+    if ((m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(p)) && method === 'POST') {
+      const jwt = String(H.Authorization || '').replace(/^Bearer /, ''), [h, b, sig] = jwt.split('.');
+      const okSig = this.appPublicKey && sig && crypto.createVerify('RSA-SHA256').update(h + '.' + b).verify(this.appPublicKey, Buffer.from(sig, 'base64url'));
+      const claims = okSig ? JSON.parse(Buffer.from(b, 'base64url').toString()) : null;
+      if (!claims || claims.exp < Date.now() / 1000) return j(401, { message: 'A JSON web token could not be decoded' });
+      if (!Array.isArray(body.repositories) || body.repositories.length !== 1 || !this.repos.has(body.repositories[0])) return j(422, { message: 'repository not found in installation' });
+      const token = 'ghs_fake_' + (this.mints.length + 1) + '_' + crypto.randomBytes(6).toString('hex');
+      this.tokenRepo.set(token, body.repositories[0]); this.mints.push({ repo: body.repositories[0], permissions: body.permissions, iss: claims.iss });
+      return j(201, { token, expires_at: new Date(Date.now() + 3600e3).toISOString() });
+    }
     if (method === 'POST' && p === '/user/repos') { if (this.repos.has(body.name)) return j(422, { message: 'name already exists' }); const r = this.ensure(body.name); r.private = body.private; return j(201, { name: body.name }); }
     if ((m = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(p))) {
       const [, , repo, rest = ''] = m; const r = this.repos.get(repo);
       if (!r) return j(404, { message: 'Not Found' });
+      const bearer = String(H.Authorization || '').replace(/^Bearer /, '');
+      if (this.tokenRepo.has(bearer) && this.tokenRepo.get(bearer) !== repo) return j(404, { message: 'Not Found' });   // token tạm chỉ đúng 1 repo
+      if (method === 'GET' && rest === '/installation') return j(200, { id: 777 });
       if (method === 'GET' && rest === '') return j(200, { name: repo, private: r.private, size: Math.ceil([...r.files.values()].reduce((s, f) => s + f.buf.length, 0) / 1024) });
       if ((m = /^\/contents\/(.+)$/.exec(rest))) {
         const path = m[1], f = r.files.get(path);
@@ -49,6 +63,7 @@ class FakeGitHub {
           return j(404, { message: 'Not Found' });
         }
         if (method === 'PUT') {
+          this.putAuth.push({ repo, path, auth: bearer });
           if (f && !body.sha) return j(422, { message: 'Invalid request.\n\n"sha" wasn\'t supplied.' });
           if (f && body.sha !== f.sha) return j(409, { message: `${path} does not match ${body.sha}` });
           if (!f && body.sha) return j(404, { message: 'Not Found' });

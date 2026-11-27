@@ -100,6 +100,8 @@ Cùng một danh sách biến được dùng ở 3 nơi, tuỳ cách bạn chọ
 | `DATA_GITHUB_REPO` | `tu-luyen-thi-cntt-utc-mnha-data` | Repo private chứa bài và bài nộp (giữ lịch sử). Đặt bằng `ACCOUNT_GITHUB_REPO` nếu muốn gộp một repo (khi đó cron bỏ qua việc dọn) |
 | `IMAGE_REPO_PREFIX` | `tu-luyen-thi-cntt-utc-mnha-image` | Repo ảnh: `<prefix>`, `<prefix>-1`, `<prefix>-2`… |
 | `IMAGE_REPO_LIMIT_MB` / `IMAGE_REPO_RESERVE_MB` | `200` / `8` | Chuyển sang repo ảnh mới khi đạt khoảng 192MB |
+| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY` / `GITHUB_APP_INSTALLATION_ID` | (trống) | Tuỳ chọn: GitHub App để **up ảnh thẳng lên GitHub** (xem mục "Up ảnh thẳng" bên dưới). Trống = ảnh up qua backend như cũ |
+| `MAX_DIRECT_IMAGE_MB` / `IMAGE_DIRECT` | `10` / `on` | Ảnh up thẳng tối đa bao nhiêu MB; `IMAGE_DIRECT=off` để tắt up thẳng dù đã có key |
 | `ACCESS_TOKEN_MINUTES` | `60` | Thời hạn access token |
 | `REFRESH_TOKEN_DAYS` | `30` | Thời hạn refresh token |
 | `SESSION_IDLE_DAYS` | `5` | Phiên đăng nhập không hoạt động quá ngần ngày thì tự xoá (phải đăng nhập lại) |
@@ -115,6 +117,24 @@ Cùng một danh sách biến được dùng ở 3 nơi, tuỳ cách bạn chọ
 | `OTP_MAX_ATTEMPTS` | `5` | Nhập sai quá số lần này thì phải xin mã mới |
 | `OTP_RESEND_SECONDS` | `60` | Giãn cách giữa 2 lần gửi mã |
 | `ALLOW_LOCALHOST` | `false` | Chỉ đặt `true` khi chạy thử trên máy (Cách 3). **Đừng bật trên Vercel** |
+
+### Up ảnh thẳng lên GitHub (tuỳ chọn, làm 1 lần, khoảng 5 phút)
+
+Mặc định ảnh đi **trình duyệt → Vercel → GitHub** (mỗi ảnh ≤ 4MB, tốn băng thông Vercel). Có GitHub App thì ảnh đi **trình duyệt → GitHub** trực tiếp: trình duyệt **tự mã hoá bằng khoá riêng của tài khoản** rồi mới gửi đi; backend chỉ cấp khoá + một token tạm (1 giờ, đúng 1 repo ảnh, chỉ quyền Contents) rồi đọc lại để kiểm tra ảnh hợp lệ. Không có App hoặc App lỗi thì tự quay về cách cũ, không hỏng gì.
+
+1. **Tạo App**: GitHub → Settings → Developer settings → GitHub Apps → New GitHub App. Điền tên (không trùng ai) và Homepage URL (tạm điền link repo). **Bỏ tick** Webhook → Active. *Repository permissions* → **Contents = Read and write** (không cần quyền khác). *Where can this GitHub App be installed?* → Only on this account. Bấm Create.
+2. **Lấy App ID và private key**: ghi lại số **App ID** (mục About). Kéo xuống *Private keys* → **Generate a private key** → trình duyệt tải về file `.pem`. Giữ kỹ, **đừng commit**.
+3. **Cài App**: menu trái *Install App* → Install cạnh tài khoản của bạn → chọn **All repositories** (để repo ảnh tự sinh sau này `-image-1`, `-image-2`… cũng được cấp token). Sau khi cài, địa chỉ trang có dạng `github.com/settings/installations/12345678`; số cuối là Installation ID (không bắt buộc, để trống thì tự dò).
+4. **Điền vào `backend/.env`** (và Vercel → Environment Variables):
+   ```
+   GITHUB_APP_ID=123456
+   GITHUB_APP_PRIVATE_KEY=<base64 một dòng của file .pem>
+   GITHUB_APP_INSTALLATION_ID=12345678   # tuỳ chọn
+   ```
+   Tạo chuỗi base64: Linux `base64 -w0 ten-file.pem`, Mac `base64 -i ten-file.pem`. Hoặc dán nguyên nội dung `.pem` thành một dòng, thay mỗi chỗ xuống dòng bằng `\n`.
+5. **Kiểm tra**: mở `https://<backend>/api/health` → có `"directImages": true` là đã bật. Thử tải một ảnh vào bài: tab Network sẽ thấy request `PUT https://api.github.com/repos/.../contents/i/...` thay vì `POST /api/images`.
+
+Ghi chú bảo mật: PAT (`GITHUB_TOKEN`) và private key không bao giờ xuống trình duyệt. Ảnh mới dùng khoá riêng của từng tài khoản (nhãn `UTC3`); **khoá chung cũ không bao giờ gửi xuống trình duyệt**, ảnh cũ (nhãn `UTC2`) vẫn xem/xoá bình thường. Token tạm đọc/ghi được repo ảnh trong 1 giờ nhưng mọi ảnh đều đã mã hoá bằng khoá của từng chủ nên không đọc được nội dung của nhau.
 
 ### Phần OTP. Lấy "Mật khẩu ứng dụng" Gmail để gửi mã
 

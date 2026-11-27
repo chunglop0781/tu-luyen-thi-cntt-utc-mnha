@@ -6,6 +6,7 @@ const { HttpError, Router, corsHeaders, readBody, parseJson, send, sendJson } = 
 const { createAuth } = require('./services/auth');
 const { createMailer } = require('./services/mailer');
 const { createImages } = require('./services/images');
+const { createGithubApp } = require('./githubApp');
 const { createContent } = require('./services/content');
 const { createWebhook } = require('./services/webhook');
 const { pruneRepo } = require('./services/prune');
@@ -34,7 +35,8 @@ function createApp({ env = process.env, fetchImpl, aiFetch, mailer: mailerImpl, 
   const gh = new GitHub({ token: cfg.token, owner: cfg.owner, branch: cfg.branch, fetchImpl });
   const store = new Store(gh, { account: cfg.accountRepo, data: cfg.dataRepo });
   const wh = createWebhook({ cfg, store, images: { noteSize: (n, b) => images.noteSize(n, b) } });
-  const images = createImages({ cfg, gh, store, ensureWebhook: (r) => wh.ensureHook(gh, r) });
+  const ghApp = createGithubApp({ cfg, fetchImpl });
+  const images = createImages({ cfg, gh, store, app: ghApp, ensureWebhook: (r) => wh.ensureHook(gh, r) });
   const mailer = mailerImpl || createMailer(cfg);
   const auth = createAuth({ cfg, store, mailer });
   const content = createContent({ cfg, store, images, fetchImpl: aiFetch, lookup: dnsLookup });
@@ -52,7 +54,7 @@ function createApp({ env = process.env, fetchImpl, aiFetch, mailer: mailerImpl, 
 
   // ── Hệ thống ──
   router.get('/api/health', async (ctx) => {
-    const out = { ok: true, service: 'tu-luyen-thi-cntt-utc-mnha', version: cfg.version, time: new Date().toISOString(), problems: problems(cfg), warnings: warnings(cfg), emailOtp: cfg.requireOtp };
+    const out = { ok: true, service: 'tu-luyen-thi-cntt-utc-mnha', version: cfg.version, time: new Date().toISOString(), problems: problems(cfg), warnings: warnings(cfg), emailOtp: cfg.requireOtp, directImages: images.directEnabled() };
     if (ctx.query.get('deep') === '1') {
       try { out.github = { account: !!(await gh.getRepo(cfg.accountRepo)), data: !!(await gh.getRepo(cfg.dataRepo)) }; }
       catch (e) { out.ok = false; out.github = { error: e.message }; }
@@ -232,6 +234,12 @@ function createApp({ env = process.env, fetchImpl, aiFetch, mailer: mailerImpl, 
     const r = await images.upload(a.sub, ctx.raw, ctx.req.headers['x-image-name']);
     return { ok: true, image: r };
   }, { rawLimit: cfg.maxImageBytes, status: 201 });
+  // Up thẳng: backend chỉ cấp khoá riêng + token tạm (JSON nhỏ), KHÔNG nhận bytes ảnh. Lỗi 503 → trình duyệt tự dùng POST /api/images ở trên.
+  router.post('/api/images/direct-init', async (ctx) => {
+    const a = authed(ctx); if (!allow('imgd:' + a.sub, 60, 3600e3)) throw new HttpError(429, 'Tải ảnh quá nhiều', 'RATE');
+    return { ok: true, ...(await images.directInit(a.sub, ctx.body)) };
+  });
+  router.post('/api/images/direct-done', async (ctx) => ({ ok: true, image: await images.directDone(authed(ctx).sub, ctx.body.ticket) }), { status: 201 });
   router.get('/api/images/:id', async (ctx) => {
     const r = await images.download(authed(ctx).sub, ctx.params.id);
     return { binary: r.data, mime: r.mime };

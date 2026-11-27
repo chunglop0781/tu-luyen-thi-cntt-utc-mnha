@@ -6,7 +6,9 @@ const { FakeGitHub } = require('./fakeGithub');
 const { createApp } = require('../src/app');
 
 const PAGES = 'https://alice.github.io';
+const APP_KEY = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });      // GitHub App giả (cấp token tạm cho trình duyệt)
 const env = {
+  GITHUB_APP_ID: '12345', GITHUB_APP_PRIVATE_KEY: Buffer.from(APP_KEY.privateKey.export({ type: 'pkcs1', format: 'pem' })).toString('base64'),
   GITHUB_TOKEN: 't', GITHUB_OWNER: 'me', JWT_SECRET: 'j'.repeat(40), ENCRYPTION_KEY: 'k'.repeat(40), GITHUB_WEBHOOK_SECRET: 'whsec',
   CRON_SECRET: 'cron', MAIL_USER: 'bot@example.com', MAIL_PASS: 'x', OTP_RESEND_SECONDS: '0', FRONTEND_ORIGINS: PAGES + ',https://other.github.io/', BCRYPT_ROUNDS: '8',
   IMAGE_REPO_LIMIT_MB: '0.02', IMAGE_REPO_RESERVE_MB: '0', PRUNE_DAYS: '5',
@@ -18,7 +20,7 @@ let passed = 0, failed = 0;
 async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', name); } catch (e) { failed++; console.log('  ✗', name, '\n   ', e.stack.split('\n').slice(0, 4).join('\n    ')); } }
 
 (async () => {
-  const gh = new FakeGitHub('me');
+  const gh = new FakeGitHub('me'); gh.appPublicKey = APP_KEY.publicKey;
   for (const r of ['tu-luyen-thi-cntt-utc-mnha-account', 'tu-luyen-thi-cntt-utc-mnha-data']) gh.ensure(r);
   let aiReply = { score: 7, feedback: 'Tốt', strengths: ['a'], weaknesses: ['b'] };
   const aiCalls = []; let aiFail = null;
@@ -716,7 +718,7 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     const png = PNG(300);
     const r = await call('POST', '/api/images', { token: A.accessToken, raw: png, headers: { 'Content-Type': 'image/png' } }); assert.equal(r.status, 201);
     img1 = r.json.image.id; assert.match(img1, /^0\.[a-f0-9]{24}$/);
-    const stored = [...gh.repos.get('tu-luyen-thi-cntt-utc-mnha-image').files.values()].find((f) => f.buf.subarray(0, 4).toString() === 'UTC2').buf;
+    const stored = [...gh.repos.get('tu-luyen-thi-cntt-utc-mnha-image').files.values()].find((f) => f.buf.subarray(0, 4).toString() === 'UTC3').buf;
     assert.ok(!stored.includes(png.subarray(8, 40)));
     const d = await call('GET', `/api/images/${img1}`, { token: A.accessToken, origin: PAGES }); assert.equal(d.status, 200); assert.equal(d.headers.get('content-type'), 'image/png'); assert.ok(d.buf.equals(png));
     assert.equal(d.headers.get('access-control-allow-origin'), PAGES);
@@ -749,6 +751,149 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     await new Promise((r) => setTimeout(r, 100));
     assert.equal((await call('GET', `/api/images/${up}`, { token: A.accessToken })).status, 404);
   });
+
+
+  console.log('Ảnh up THẲNG GitHub (trình duyệt mã hoá bằng khoá riêng + token tạm)');
+  const { deriveKey, encrypt: encBlob, MAGIC_USER } = require('../src/crypto');
+  const IMG_REPO = 'tu-luyen-thi-cntt-utc-mnha-image';
+  const jwtOf = (tok) => JSON.parse(Buffer.from(tok.split('.')[1], 'base64url').toString());
+  /** Giả lập đúng việc trình duyệt làm: AES-256-GCM, AAD = uid, bố cục [UTC3][iv][tag][ct]. */
+  const browserEncrypt = (keyB64, uid, mime, img) => {
+    const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', Buffer.from(keyB64, 'base64'), iv); c.setAAD(Buffer.from(uid));
+    const ct = Buffer.concat([c.update(Buffer.concat([Buffer.from([mime.length]), Buffer.from(mime), img])), c.final()]);
+    return Buffer.concat([Buffer.from('UTC3'), iv, c.getAuthTag(), ct]);
+  };
+  const ghPut = (init, bytes, token) => gh.fetch(`https://api.github.com/repos/${init.gh.owner}/${init.gh.repo}/contents/${init.path}`, { method: 'PUT', headers: { Authorization: 'Bearer ' + (token || init.gh.token) }, body: JSON.stringify({ message: 'img', content: bytes.toString('base64'), branch: init.gh.branch }) });
+  const imgPuts = () => gh.putAuth.filter((x) => x.repo.startsWith(IMG_REPO) && x.path.startsWith('i/'));   // chỉ các lần ghi FILE ẢNH (bỏ qua pool.json do backend ghi)
+  const dInit = (token, body) => call('POST', '/api/images/direct-init', { token, body });
+  let dimg, dinit;
+  await t('direct-init: cấp khoá riêng + token tạm (1 repo, Contents:write); không lộ PAT / khoá chung; cần đăng nhập', async () => {
+    assert.equal((await dInit(undefined, { size: 100, mime: 'image/png' })).status, 401);
+    const r = await dInit(A.accessToken, { size: 308, mime: 'image/png' }); assert.equal(r.status, 200, JSON.stringify(r.json));
+    dinit = r.json; assert.match(dinit.id, /^\d+\.[a-f0-9]{24}$/); assert.equal(dinit.gh.repo, IMG_REPO + (dinit.id.startsWith('0.') ? '' : '-' + dinit.id.split('.')[0]));
+    assert.equal(dinit.uid, A.user.id); assert.match(dinit.gh.token, /^ghs_fake_/);
+    const mint = gh.mints[gh.mints.length - 1]; assert.deepEqual(mint.permissions, { contents: 'write' }); assert.equal(mint.repo, dinit.gh.repo); assert.equal(mint.iss, '12345');
+    assert.notEqual(dinit.gh.token, env.GITHUB_TOKEN); assert.ok(!JSON.stringify(r.json).includes('PRIVATE KEY'));
+    assert.equal(Buffer.from(dinit.key, 'base64').length, 32);
+    assert.ok(!Buffer.from(dinit.key, 'base64').equals(deriveKey(env.ENCRYPTION_KEY, 'image')));          // khoá chung KHÔNG gửi xuống
+    const rb = await dInit(B.accessToken, { size: 308, mime: 'image/png' }); assert.notEqual(rb.json.key, dinit.key);   // mỗi tài khoản một khoá
+  });
+  await t('token tạm chỉ ghi được đúng repo được cấp (repo khác → 404)', async () => {
+    const other = { ...dinit, gh: { ...dinit.gh, repo: 'tu-luyen-thi-cntt-utc-mnha-data' } };
+    assert.equal((await ghPut(other, Buffer.from('x'))).status, 404);
+  });
+  await t('trình duyệt mã hoá → PUT thẳng GitHub → direct-done → tải lại đúng nguyên bản; file lưu là UTC3, không lộ PNG', async () => {
+    const png = PNG(300), n0 = imgPuts().length;
+    const bytes = browserEncrypt(dinit.key, dinit.uid, 'image/png', png);
+    const put = await ghPut(dinit, bytes); assert.equal(put.status, 201);
+    assert.equal(imgPuts()[n0].auth, dinit.gh.token);                         // đi bằng token tạm, không phải PAT
+    const pool0 = JSON.parse(gh.file('tu-luyen-thi-cntt-utc-mnha-data', 'images/pool.json')).repos.reduce((s, r) => s + r.files, 0);
+    const d = await call('POST', '/api/images/direct-done', { token: A.accessToken, body: { ticket: dinit.ticket } }); assert.equal(d.status, 201, JSON.stringify(d.json));
+    dimg = d.json.image; assert.equal(dimg.id, dinit.id); assert.equal(dimg.mime, 'image/png'); assert.equal(dimg.bytes, png.length);
+    const stored = gh.file(dinit.gh.repo, dinit.path); assert.equal(stored.subarray(0, 4).toString(), 'UTC3'); assert.ok(!stored.includes(png.subarray(8, 40)));
+    const g = await call('GET', `/api/images/${dimg.id}`, { token: A.accessToken }); assert.equal(g.status, 200); assert.equal(g.headers.get('content-type'), 'image/png'); assert.ok(g.buf.equals(png));
+    const pool1 = JSON.parse(gh.file('tu-luyen-thi-cntt-utc-mnha-data', 'images/pool.json')).repos.reduce((s, r) => s + r.files, 0); assert.equal(pool1, pool0 + 1);
+  });
+  await t('tài khoản khác không đọc/xoá được ảnh up thẳng; phiếu đã dùng / của người khác / sai chữ ký bị từ chối', async () => {
+    assert.equal((await call('GET', `/api/images/${dimg.id}`, { token: B.accessToken })).status, 404);
+    assert.equal((await call('DELETE', `/api/images/${dimg.id}`, { token: B.accessToken })).json.removed, false);
+    assert.equal((await call('POST', '/api/images/direct-done', { token: B.accessToken, body: { ticket: dinit.ticket } })).json.code, 'BAD_TICKET');
+    assert.equal((await call('POST', '/api/images/direct-done', { token: A.accessToken, body: { ticket: dinit.ticket } })).json.code, 'BAD_TICKET');   // dùng lại
+    assert.equal((await call('POST', '/api/images/direct-done', { token: A.accessToken, body: { ticket: dinit.ticket.slice(0, -2) + '00' } })).json.code, 'BAD_TICKET');
+  });
+  await t('ảnh up thẳng xoá được; ảnh cũ mã hoá bằng khoá chung (UTC2) vẫn đọc/xoá được', async () => {
+    assert.equal((await call('DELETE', `/api/images/${dimg.id}`, { token: A.accessToken })).json.removed, true);
+    assert.equal((await call('GET', `/api/images/${dimg.id}`, { token: A.accessToken })).status, 404);
+    const png = PNG(50), rid2 = crypto.randomBytes(12).toString('hex'), path = `i/${rid2.slice(0, 2)}/${rid2}.enc`;
+    const old = encBlob(deriveKey(env.ENCRYPTION_KEY, 'image'), Buffer.concat([Buffer.from([9]), Buffer.from('image/png'), png]), A.user.id);
+    gh.seedCommit(IMG_REPO, path, old); assert.equal(old.subarray(0, 4).toString(), 'UTC2');
+    const g = await call('GET', `/api/images/0.${rid2}`, { token: A.accessToken }); assert.equal(g.status, 200); assert.ok(g.buf.equals(png));
+    assert.equal((await call('GET', `/api/images/0.${rid2}`, { token: B.accessToken })).status, 404);
+    assert.equal((await call('DELETE', `/api/images/0.${rid2}`, { token: A.accessToken })).json.removed, true);
+  });
+  await t('direct-done bắt ảnh giả: không phải ảnh / sai mime / sai kích thước / sai khoá / chưa up → xoá file + báo lỗi', async () => {
+    const mk = async (size = 200, mime = 'image/png') => (await dInit(A.accessToken, { size, mime })).json;
+    const done = (i) => call('POST', '/api/images/direct-done', { token: A.accessToken, body: { ticket: i.ticket } });
+    let i = await mk(); await ghPut(i, browserEncrypt(i.key, i.uid, 'image/png', Buffer.from('x'.repeat(200))));                     // không phải ảnh
+    let r = await done(i); assert.equal(r.status, 422); assert.equal(r.json.code, 'IMAGE_MISMATCH'); assert.equal(gh.file(i.gh.repo, i.path), null);
+    i = await mk(200, 'image/jpeg'); await ghPut(i, browserEncrypt(i.key, i.uid, 'image/jpeg', PNG(192)));                            // khai JPEG nhưng bytes là PNG
+    r = await done(i); assert.equal(r.status, 422); assert.equal(gh.file(i.gh.repo, i.path), null);
+    i = await mk(200); await ghPut(i, browserEncrypt(i.key, i.uid, 'image/png', PNG(500)));                                          // to hơn đã khai
+    r = await done(i); assert.equal(r.status, 422); assert.equal(gh.file(i.gh.repo, i.path), null);
+    i = await mk(); await ghPut(i, browserEncrypt(crypto.randomBytes(32).toString('base64'), i.uid, 'image/png', PNG(192)));         // khoá lạ
+    r = await done(i); assert.equal(r.status, 422); assert.equal(gh.file(i.gh.repo, i.path), null);
+    i = await mk(); r = await done(i); assert.equal(r.status, 400); assert.equal(r.json.code, 'NOT_ON_GITHUB');                      // chưa up gì
+  });
+  await t('direct-init từ chối: sai loại 415, quá lớn 413, kích thước sai 400', async () => {
+    assert.equal((await dInit(A.accessToken, { size: 100, mime: 'application/pdf' })).status, 415);
+    assert.equal((await dInit(A.accessToken, { size: 11 * 1024 * 1024, mime: 'image/png' })).status, 413);
+    assert.equal((await dInit(A.accessToken, { size: -5, mime: 'image/png' })).status, 400);
+    assert.equal((await dInit(A.accessToken, { mime: 'image/png' })).status, 400);
+  });
+  await t('chưa cấu hình GitHub App → direct-init 503 DIRECT_OFF, health báo directImages=false, upload cũ vẫn chạy', async () => {
+    const { GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, ...envNoApp } = env;
+    const app2 = createApp({ env: envNoApp, fetchImpl: gh.fetch, mailer }); const s2 = http.createServer(app2.handler); await new Promise((r) => s2.listen(0, r));
+    try {
+      const b2 = `http://127.0.0.1:${s2.address().port}`;
+      assert.equal((await (await fetch(b2 + '/api/health')).json()).directImages, false);
+      const r = await fetch(b2 + '/api/images/direct-init', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + A.accessToken }, body: JSON.stringify({ size: 100, mime: 'image/png' }) });
+      assert.equal(r.status, 503); assert.equal((await r.json()).code, 'DIRECT_OFF');
+    } finally { s2.close(); }
+    assert.equal((await (await fetch(base + '/api/health')).json()).directImages, true);
+  });
+  await t('GITHUB_APP_PRIVATE_KEY nhận base64, PEM 1 dòng với \\n; khoá sai → tắt up thẳng', async () => {
+    const { parsePrivateKey } = require('../src/githubApp'); const pem = APP_KEY.privateKey.export({ type: 'pkcs1', format: 'pem' });
+    assert.ok(parsePrivateKey(Buffer.from(pem).toString('base64'))); assert.ok(parsePrivateKey(pem.replace(/\n/g, '\\n'))); assert.ok(parsePrivateKey(pem));
+    assert.equal(parsePrivateKey('khong-phai-khoa'), null); assert.equal(parsePrivateKey(''), null);
+    const bad = createApp({ env: { ...env, GITHUB_APP_PRIVATE_KEY: 'rac' }, fetchImpl: gh.fetch, mailer });
+    assert.equal(bad.images.directEnabled(), false);
+    assert.equal(createApp({ env: { ...env, IMAGE_DIRECT: 'off' }, fetchImpl: gh.fetch, mailer }).images.directEnabled(), false);
+  });
+
+  // ── Chạy NGUYÊN code trình duyệt (frontend/js/api.js) với Web Crypto thật của Node, đối chiếu với backend ──
+  console.log('Frontend api.js: uploadImage (Web Crypto thật) ↔ backend');
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const tmp = path.join(os.tmpdir(), `api-${process.pid}.mjs`); fs.copyFileSync(path.join(__dirname, '../../frontend/js/api.js'), tmp);
+    const realFetch = globalThis.fetch; let ghMode = 'ok';
+    const store = {}; globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+    globalThis.window = globalThis; globalThis.APP_CONFIG = { API_BASE: base };
+    globalThis.FileReader = class { readAsDataURL(b) { b.arrayBuffer().then((ab) => { this.result = 'data:;base64,' + Buffer.from(ab).toString('base64'); this.onload(); }, (e) => this.onerror(e)); } };
+    globalThis.fetch = async (url, opts = {}) => {
+      if (String(url).startsWith('https://api.github.com')) { if (ghMode === 'down') throw new TypeError('network down'); if (ghMode === '403') return new Response(JSON.stringify({ message: 'Resource not accessible' }), { status: 403 }); return gh.fetch(url, opts); }
+      return realFetch(url, opts);
+    };
+    try {
+      const api = await import('file://' + tmp);
+      store['utc.auth.v2'] = JSON.stringify({ accessToken: A.accessToken, refreshToken: A.refreshToken, user: A.user, exp: Date.now() + 3600e3 });
+      const file = (bytes, type = 'image/png') => Object.assign(new Blob([bytes], { type }), { name: 'a.png' });
+      await t('uploadImage → up thẳng bằng token tạm, ảnh mã hoá UTC3, backend giải mã ra đúng ảnh', async () => {
+        const png = PNG(400), n0 = imgPuts().length;
+        const img = await api.uploadImage(file(png)); assert.match(img.id, /^\d+\.[a-f0-9]{24}$/); assert.equal(img.mime, 'image/png'); assert.equal(img.bytes, png.length);
+        assert.equal(imgPuts().length, n0 + 1); assert.match(imgPuts()[n0].auth, /^ghs_fake_/); // ghi bằng token tạm, KHÔNG qua PAT của backend
+        const [idx, r] = img.id.split('.'); const stored = gh.file(IMG_REPO + (idx === '0' ? '' : '-' + idx), `i/${r.slice(0, 2)}/${r}.enc`);
+        assert.equal(stored.subarray(0, 4).toString(), 'UTC3'); assert.ok(!stored.includes(png.subarray(8, 40)));
+        const g = await call('GET', `/api/images/${img.id}`, { token: A.accessToken }); assert.equal(g.status, 200); assert.ok(g.buf.equals(png));
+        assert.equal((await call('GET', `/api/images/${img.id}`, { token: B.accessToken })).status, 404);
+      });
+      await t('GitHub từ chối (403) / mất mạng → tự quay về luồng cũ qua backend, vẫn ra ảnh dùng được', async () => {
+        for (const mode of ['403', 'down']) {
+          ghMode = mode; const png = PNG(120), n0 = imgPuts().length;
+          const img = await api.uploadImage(file(png)); ghMode = 'ok';
+          assert.equal(imgPuts()[n0].auth, env.GITHUB_TOKEN);                       // luồng cũ: backend tự ghi bằng PAT
+          const g = await call('GET', `/api/images/${img.id}`, { token: A.accessToken }); assert.ok(g.buf.equals(png));
+        }
+      });
+      await t('ảnh giả (bytes không phải ảnh) → backend 422, KHÔNG quay về luồng cũ, file bị xoá', async () => {
+        const n0 = imgPuts().length;
+        await assert.rejects(() => api.uploadImage(file(Buffer.from('đây không phải ảnh PNG đâu nhé'.repeat(5)))), (e) => e.status === 422 && e.code === 'IMAGE_MISMATCH');
+        assert.equal(imgPuts().length, n0 + 1);                                       // chỉ 1 lần PUT thẳng, không có lần thử lại qua backend
+      });
+      await t('sai loại ảnh phía trình duyệt → 415 ngay', async () => {
+        await assert.rejects(() => api.uploadImage(file(Buffer.from('%PDF'), 'application/pdf')), (e) => e.status === 415);
+      });
+    } finally { globalThis.fetch = realFetch; try { fs.unlinkSync(tmp); } catch { /* bỏ qua */ } }
+  }
 
   console.log('Webhook GitHub (repo private)');
   const sign = (b) => 'sha256=' + crypto.createHmac('sha256', 'whsec').update(b).digest('hex');

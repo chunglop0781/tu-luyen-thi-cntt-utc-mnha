@@ -22,7 +22,13 @@ function config(env = process.env) {
     imagePrefix: env.IMAGE_REPO_PREFIX || 'tu-luyen-thi-cntt-utc-mnha-image',
     imageLimitBytes: num(env.IMAGE_REPO_LIMIT_MB, 200) * 1024 * 1024,
     imageReserveBytes: num(env.IMAGE_REPO_RESERVE_MB, 8) * 1024 * 1024,
-    maxImageBytes: num(env.MAX_IMAGE_BYTES, 4 * 1024 * 1024),
+    maxImageBytes: num(env.MAX_IMAGE_BYTES, 4 * 1024 * 1024),           // ảnh đi qua Vercel (đường dự phòng): giới hạn payload 4,5MB
+    maxDirectImageBytes: num(env.MAX_DIRECT_IMAGE_MB, 10) * 1024 * 1024, // ảnh up thẳng GitHub (không qua Vercel)
+    // GitHub App: cấp TOKEN TẠM cho trình duyệt up ảnh thẳng lên GitHub (để trống = luôn up qua backend như cũ)
+    appId: String(env.GITHUB_APP_ID || '').trim(),
+    appPrivateKey: env.GITHUB_APP_PRIVATE_KEY || '',
+    appInstallationId: String(env.GITHUB_APP_INSTALLATION_ID || '').trim(),
+    directUpload: bool(env.IMAGE_DIRECT, true),
     jwtSecret: env.JWT_SECRET || '',
     encKey: env.ENCRYPTION_KEY || env.IMAGE_ENCRYPTION_KEY || '',
     webhookSecret: env.GITHUB_WEBHOOK_SECRET || env.ACCOUNT_GITHUB_WEBHOOK_SECRET || '',

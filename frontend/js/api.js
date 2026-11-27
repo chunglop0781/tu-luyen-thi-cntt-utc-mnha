@@ -142,7 +142,56 @@ export const nextPage = {
   take() { try { const v = sessionStorage.getItem('utc.next'); sessionStorage.removeItem('utc.next'); return v && /^\/(s\/[a-f0-9_]+(\/(play|history))?|lessons\/[a-f0-9_]+\/(share|history|play)\?id=[a-f0-9_]+|ai-key\/[a-z][a-z0-9_-]{1,31}\?id=[a-f0-9_]+)$/.test(v) ? v : null; } catch { return null; } },
 };
 
-/** Nén ảnh phía trình duyệt (≤ ~1600px, JPEG) để vừa giới hạn 4,5MB của Vercel, rồi tải lên. */
+// ── Up ảnh THẲNG lên GitHub (không đưa bytes ảnh qua Vercel) ──
+// 1) direct-init: backend cấp KHOÁ RIÊNG của tài khoản + TOKEN TẠM (1 giờ, đúng 1 repo ảnh, chỉ quyền Contents) — JSON nhỏ.
+// 2) trình duyệt tự mã hoá AES-256-GCM (Web Crypto; AAD = uid) theo bố cục [UTC3][iv 12][tag 16][ciphertext] rồi PUT thẳng lên api.github.com.
+// 3) direct-done: backend đọc lại file, giải thử + đối chiếu định dạng/kích thước (sai → xoá) rồi trả id ảnh.
+// Lỗi hạ tầng (chưa cấu hình GitHub App, token, mạng, CORS, trình duyệt cũ…) → tự quay về luồng cũ POST /api/images (qua backend).
+// Lỗi người dùng (ảnh sai loại / quá lớn / quá nhiều lần / ảnh không khớp) → dừng, không quay về.
+let directOff = false;   // backend báo chưa bật up thẳng → khỏi thử lại trong phiên này
+const softFail = (m) => Object.assign(new Error(m), { soft: true });
+const te = new TextEncoder();
+const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+const blobToBase64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(softFail('Không đọc được ảnh')); r.readAsDataURL(blob); });
+
+async function encryptImage(blob, keyB64, uid) {
+  if (!(window.crypto && crypto.subtle)) throw softFail('Trình duyệt không hỗ trợ Web Crypto');
+  const key = await crypto.subtle.importKey('raw', b64ToBytes(keyB64), 'AES-GCM', false, ['encrypt']);
+  const mime = te.encode(blob.type), img = new Uint8Array(await blob.arrayBuffer());
+  const plain = new Uint8Array(1 + mime.length + img.length); plain[0] = mime.length; plain.set(mime, 1); plain.set(img, 1 + mime.length);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: te.encode(uid), tagLength: 128 }, key, plain));   // ciphertext ‖ tag(16)
+  const n = ct.length - 16, out = new Uint8Array(32 + n);
+  out.set(te.encode('UTC3'), 0); out.set(iv, 4); out.set(ct.subarray(n), 16); out.set(ct.subarray(0, n), 32);
+  return out;
+}
+
+async function putToGithub(gh, path, bytes) {
+  const url = `https://api.github.com/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+  const content = await blobToBase64(new Blob([bytes]));
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'PUT', headers: { Authorization: `Bearer ${gh.token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'img', content, branch: gh.branch }),
+    });
+  } catch (e) { throw softFail('Không gửi thẳng được lên GitHub (' + e.message + ')'); }
+  if (!res.ok) { const j = await res.json().catch(() => null); throw softFail(`GitHub từ chối (HTTP ${res.status}${j && j.message ? ': ' + j.message : ''})`); }
+}
+
+async function uploadDirect(blob) {
+  const init = await api('POST', '/api/images/direct-init', { body: { size: blob.size, mime: blob.type }, timeout: 30000 });
+  const bytes = await encryptImage(blob, init.key, init.uid);
+  await putToGithub(init.gh, init.path, bytes);
+  const done = await api('POST', '/api/images/direct-done', { body: { ticket: init.ticket }, timeout: 40000 });
+  return done.image;
+}
+
+// Dừng hẳn (không quay về luồng cũ): lỗi do ảnh / hạn mức. Còn lại coi là lỗi hạ tầng.
+const isFinal = (e) => e instanceof ApiError && !e.soft && (e.status === 401 || e.status === 413 || e.status === 415 || e.status === 422 || e.status === 429
+  || (e.status === 400 && e.code !== 'BAD_TICKET' && e.code !== 'NOT_ON_GITHUB'));
+
+/** Nén ảnh phía trình duyệt (≤ ~1600px, JPEG), rồi up thẳng lên GitHub (đã mã hoá); không được thì up qua backend như cũ. */
 export async function uploadImage(file) {
   let blob = file;
   const okType = /^image\/(jpeg|png|gif|webp)$/.test(file.type);
@@ -155,6 +204,14 @@ export async function uploadImage(file) {
     blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82));
   }
   if (blob.size > 4 * 1024 * 1024) throw new ApiError(413, 'Ảnh vẫn quá lớn sau khi nén (tối đa 4MB)', 'TOO_LARGE');
+  if (!directOff) {
+    try { return await uploadDirect(blob); }
+    catch (e) {
+      if (isFinal(e)) throw e;
+      if (e && e.code === 'DIRECT_OFF') directOff = true;
+      else if (window.console) console.warn('[ảnh] không up thẳng được → up qua máy chủ:', e && e.message);
+    }
+  }
   const buf = await blob.arrayBuffer();
   const j = await api('POST', '/api/images', { body: buf, raw: true, headers: { 'Content-Type': blob.type, 'X-Image-Name': encodeURIComponent(file.name || 'image').slice(0, 80) }, retry: true, timeout: 60000 });
   return j.image;

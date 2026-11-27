@@ -11,18 +11,20 @@ function deriveKey(secret, purpose) {
 }
 
 const MAGIC = Buffer.from('UTC2');
+/** Ảnh mã hoá bằng KHOÁ RIÊNG của từng tài khoản (trình duyệt tự mã hoá rồi up thẳng GitHub). Cùng bố cục với UTC2, chỉ khác nhãn + khoá. */
+const MAGIC_USER = Buffer.from('UTC3');
 
 /** [magic 4][iv 12][tag 16][ciphertext] — `aad` gắn dữ liệu với chủ sở hữu (sai chủ → giải mã thất bại). */
-function encrypt(key, plain, aad = '') {
+function encrypt(key, plain, aad = '', magic = MAGIC) {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', key, iv);
   c.setAAD(Buffer.from(String(aad)));
   const ct = Buffer.concat([c.update(plain), c.final()]);
-  return Buffer.concat([MAGIC, iv, c.getAuthTag(), ct]);
+  return Buffer.concat([magic, iv, c.getAuthTag(), ct]);
 }
 
-function decrypt(key, blob, aad = '') {
-  if (!Buffer.isBuffer(blob) || blob.length < 33 || !blob.subarray(0, 4).equals(MAGIC)) throw new Error('Dữ liệu mã hoá không hợp lệ');
+function decrypt(key, blob, aad = '', magic = MAGIC) {
+  if (!Buffer.isBuffer(blob) || blob.length < 33 || !blob.subarray(0, 4).equals(magic)) throw new Error('Dữ liệu mã hoá không hợp lệ');
   const d = crypto.createDecipheriv('aes-256-gcm', key, blob.subarray(4, 16));
   d.setAAD(Buffer.from(String(aad)));
   d.setAuthTag(blob.subarray(16, 32));
@@ -63,4 +65,4 @@ function jwtVerify(token, secret) {
 
 const sha256Hex = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
-module.exports = { deriveKey, encrypt, decrypt, encryptText, decryptText, hmacHex, safeEqual, jwtSign, jwtVerify, sha256Hex };
+module.exports = { MAGIC, MAGIC_USER, deriveKey, encrypt, decrypt, encryptText, decryptText, hmacHex, safeEqual, jwtSign, jwtVerify, sha256Hex };
