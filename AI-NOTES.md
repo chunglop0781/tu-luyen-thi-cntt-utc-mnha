@@ -72,3 +72,5 @@ Khi cần một màn hình có sẵn ở bản cũ (`views/*.pug`, `public/js/*.
 - **Tự luận**: mỗi lần "Chấm bằng AI" thêm một mục vào `submission.aiGrades[]` (mỗi mục có `id`, `score`, `feedback`, `strengths`, `weaknesses`, `model`, `keyName`, `promptName`, `at`…). `submission.ai` vẫn là **lần chấm mới nhất** (điểm, biểu đồ, "chấm bởi" dùng nó). Bài cũ chỉ có `ai` → coi là lần chấm đầu. Tối đa `MAX_AI_GRADES` (20) lần / bài. Bài từ link chia sẻ vẫn chỉ chấm được MỘT lần.
 - **Trắc nghiệm**: `aiAnalyses[]` vốn đã thêm-không-đè (tối đa 5 lần).
 - Giao diện: `submissionDetail.js` hiện từng lần chấm (nhận xét + điểm mạnh/yếu); `submission.js` (`aiGradePanel`) liệt kê mọi lần chấm. `sharedSubmission` trả thêm `aiGrades` đã lược thông tin riêng. Đừng đổi lại thành `s.ai = ...` ghi đè.
+
+- **Fix mất link ảnh sau khi up ảnh rồi Lưu** (`frontend/legacy/quizEditor.js`): cùng lỗi và cùng cách sửa như bản `temp/` (cờ `taDirty` + `keepImages()` thay cho so với `CFG.raw`). CHƯA thử trên trình duyệt thật.
