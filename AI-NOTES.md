@@ -74,3 +74,4 @@ Khi cần một màn hình có sẵn ở bản cũ (`views/*.pug`, `public/js/*.
 - Giao diện: `submissionDetail.js` hiện từng lần chấm (nhận xét + điểm mạnh/yếu); `submission.js` (`aiGradePanel`) liệt kê mọi lần chấm. `sharedSubmission` trả thêm `aiGrades` đã lược thông tin riêng. Đừng đổi lại thành `s.ai = ...` ghi đè.
 
 - **Fix mất link ảnh sau khi up ảnh rồi Lưu** (`frontend/legacy/quizEditor.js`): cùng lỗi và cùng cách sửa như bản `temp/` (cờ `taDirty` + `keepImages()` thay cho so với `CFG.raw`). CHƯA thử trên trình duyệt thật.
+- **Fix thẻ `<sup>/<sub>/<i>/<em>/<u>/<code>` hiện nguyên chữ** ở đề + đáp án: `frontend/legacy/quizTake.js` (`etxt`) và `frontend/js/pages/quizResult.js` (`hl`, dựng DOM đệ quy, không dùng innerHTML).

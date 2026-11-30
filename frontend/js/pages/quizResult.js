@@ -16,9 +16,20 @@ function hl(text) {
   const t = brk(text);
   if (/\[img:/.test(t)) return rich(t);
   const box = h('span', { style: 'white-space:pre-line' });
-  const re = /<(b|strong)>([\s\S]*?)<\/\1>/gi; let last = 0, m;
-  while ((m = re.exec(t))) { if (m.index > last) box.append(t.slice(last, m.index)); box.append(h('span', { class: 'q-hl' }, m[2])); last = re.lastIndex; }
-  if (last < t.length) box.append(t.slice(last));
+  // <b>/<strong> → chữ đỏ (q-hl); <sub> <sup> <i> <em> <u> <code> (đủ cặp, không thuộc tính) → thẻ thật; còn lại hiển thị nguyên văn (không XSS).
+  const re = /<(b|strong|sub|sup|i|em|u|code)>([\s\S]*?)<\/\1>/gi;
+  const build = (str, dst, depth) => {
+    let last = 0, m; re.lastIndex = 0;
+    const parts = []; while ((m = re.exec(str))) { parts.push([m.index, re.lastIndex, m[1].toLowerCase(), m[2]]); }
+    for (const [i, j, tag, inner] of parts) {
+      if (i > last) dst.append(str.slice(last, i));
+      const e = tag === 'b' || tag === 'strong' ? h('span', { class: 'q-hl' }) : document.createElement(tag);
+      if (depth < 3) build(inner, e, depth + 1); else e.append(inner);
+      dst.append(e); last = j;
+    }
+    if (last < str.length) dst.append(str.slice(last));
+  };
+  build(t, box, 0);
   return box;
 }
 const expl = (html) => safeHtml(html);
