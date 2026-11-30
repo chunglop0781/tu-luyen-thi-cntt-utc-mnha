@@ -1,0 +1,43 @@
+/* Trang "Cài đặt xáo trộn" — dàn trang giống views/admin/quiz-shuffle.pug của luyen-thi.
+   Chỉ dùng biến màu của app (--card, --line, --soft, --pri…) nên tự đổi theo chế độ Sáng / Tối. */
+.qs{max-width:1024px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.qs-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
+.qs-back{display:inline-block;font-size:14px;color:var(--pri)}
+.qs-head h2{margin:8px 0 0;font-size:26px;font-weight:800;letter-spacing:-.02em}
+.qs-head p{margin:4px 0 0;color:var(--muted)}
+
+.qs-sec{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:var(--sh)}
+.qs-sec>h3{margin:0 0 4px;font-size:16px;font-weight:700;display:flex;align-items:center;gap:10px}
+.qs-step{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--pri-soft);color:var(--pri);font-size:13px;font-weight:700}
+.qs-sub{margin:0 0 14px;font-size:13.5px;color:var(--muted)}
+.qs-sub b{color:var(--text)}
+
+/* hai lựa chọn phạm vi */
+.qs-opts{display:flex;flex-direction:column;gap:12px}
+.qs-opt{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
+.qs-opt:hover{border-color:color-mix(in srgb,var(--pri) 45%,var(--line))}
+.qs-opt.on{border-color:var(--pri);background:var(--pri-soft);box-shadow:0 0 0 3px var(--ring)}
+.qs-opt input{margin-top:3px;width:16px;height:16px;flex:none}
+.qs-opt b{display:block;font-size:15px}
+.qs-opt small{display:block;margin-top:2px;font-size:13px;line-height:1.45;color:var(--muted)}
+
+/* danh sách bài */
+.qs-listhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.qs-listhead h4{margin:0;font-size:15px;font-weight:700}
+.qs-count{font-size:13px;color:var(--muted)}
+.qs-tools{display:flex;gap:6px}
+.qs-list{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.qs-list.off{opacity:.55}
+.qs-row{display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer;border-top:1px solid var(--line);transition:background .12s}
+.qs-row:first-child{border-top:0}
+.qs-row:hover{background:var(--soft)}
+.qs-row input{width:16px;height:16px;flex:none}
+.qs-row span{flex:1;min-width:0}
+.qs-row b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.qs-row small{font-size:12.5px;color:var(--muted)}
+.qs-list.off .qs-row{cursor:not-allowed}
+.qs-empty{padding:18px;text-align:center;font-size:14px;color:var(--muted);border:1px dashed var(--line);border-radius:12px}
+.qs-hint{margin:14px 0 0;font-size:12.5px;line-height:1.55;color:var(--muted)}
+
+.qs-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:18px}
+.qs-status{font-size:13px;color:var(--muted)}

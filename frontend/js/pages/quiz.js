@@ -4,6 +4,7 @@ import { promptPicker } from './prompts.js';
 import { historyBtnHtml, historyTarget } from '../historyBtn.js';
 import { mountQuizEditor } from '../../legacy/quizEditor.js';
 import { mountQuizTake } from '../../legacy/quizTake.js';
+import { enhancePickers } from '../aiName.js';
 
 /* Trang tạo / làm trắc nghiệm 3 phần — chuyển nguyên từ bản cũ luyen-thi-cntt-utc-mnha:
    views/admin/quiz-form.pug + public/js/quizEditor.js + css/quiz-form.css (tạo)
@@ -148,7 +149,7 @@ function quizShuffleStorageKey() {
   } catch { return 'utc.quiz.shuffle.settings.v1:default'; }
 }
 
-// Trang cấu hình xáo trộn riêng: chọn toàn môn hoặc từng bài trắc nghiệm.
+// Trang cấu hình xáo trộn riêng: chọn toàn môn hoặc từng bài trắc nghiệm (dàn trang như /admin/quiz-shuffle của luyen-thi).
 export async function quizShufflePage(ctx) {
   const ov = await get('/api/overview');
   const quizzes = (ov.items || []).filter((x) => x.type === 'quiz');
@@ -161,41 +162,74 @@ export async function quizShufflePage(ctx) {
   const chosenIds = new Set(settings.lessonIds.map(String));
   const selectedFromUrl = ctx.query.get('subject') || '';
   let subject = subjects.includes(selectedFromUrl) ? selectedFromUrl : (subjects[0] || '');
-  const root = h('div', { class: 'stack' });
-  const heading = h('div', { class: 'row between' },
-    h('div', null, h('h2', null, '🔀 Cài đặt xáo trộn'), h('p', { class: 'muted' }, 'Chọn môn học, rồi áp dụng cho toàn bộ bài trắc nghiệm hoặc từng bài riêng lẻ.')),
-    h('a', { class: 'btn', href: '#/' }, '← Bài của tôi'));
-  const subjectSelect = h('select', { class: 'input' }, ...subjects.map((name) => h('option', { value: name, selected: name === subject }, name)));
-  const subjectBar = h('div', { class: 'card row', style: 'align-items:center;gap:12px;flex-wrap:wrap' },
-    h('label', { class: 'field grow' }, h('span', { class: 'lbl' }, 'Môn học'), subjectSelect));
-  const choices = h('div', { class: 'stack' });
-  const save = h('button', { class: 'btn primary' }, '💾 Lưu cài đặt');
-  const status = h('p', { class: 'muted' });
+  const root = h('div', { class: 'qs' });
+
+  const heading = h('div', { class: 'qs-head' },
+    h('div', null,
+      h('a', { class: 'qs-back', href: '#/' }, '← Bài của tôi'),
+      h('h2', null, '🔀 Cài đặt xáo trộn'),
+      h('p', null, 'Chọn một môn, sau đó bật cho toàn bộ bài trắc nghiệm hoặc chỉ những bài bạn chọn.')));
+
+  if (!subjects.length) {
+    root.append(heading, h('div', { class: 'qs-empty' }, 'Chưa có bài trắc nghiệm nào để cài đặt xáo trộn.'));
+    return root;
+  }
+
+  // 1. Chọn môn — ô chọn có tìm kiếm + cuộn (cùng bộ subjectPicker với trang /practice của luyen-thi)
+  const subjectSelect = h('select', { name: 'subject', 'aria-label': 'Môn học', 'data-subject-picker': '', class: 'w-full' },
+    ...subjects.map((name) => h('option', { value: name, selected: name === subject }, name)));
+  const subjectSec = h('section', { class: 'qs-sec' },
+    h('h3', null, h('span', { class: 'qs-step' }, '1'), 'Chọn môn học'),
+    h('p', { class: 'qs-sub' }, `${subjects.length} môn có bài trắc nghiệm — gõ để tìm nhanh.`),
+    h('div', null, subjectSelect));
+
+  // 2 + 3. Phạm vi & danh sách bài
+  const body = h('section', { class: 'qs-sec' });
+  const save = h('button', { class: 'btn primary', type: 'button' }, '💾 Lưu cài đặt');
+  const status = h('span', { class: 'qs-status' });
   let mode = settings.allSubjects.includes(subject) ? 'all' : 'selected';
+
   const draw = () => {
     const list = quizzes.filter((x) => (x.subject || '') === subject);
-    const allRadio = h('label', { class: 'card row', style: 'align-items:flex-start;gap:10px;cursor:pointer' },
-      h('input', { type: 'radio', name: 'shuffleMode', value: 'all', checked: mode === 'all' }),
-      h('span', null, h('b', null, 'Xáo trộn cả môn'), h('small', { class: 'muted' }, 'Tự động áp dụng cho mọi bài trắc nghiệm hiện có và bài mới thuộc môn này.')));
-    const individualRadio = h('label', { class: 'card row', style: 'align-items:flex-start;gap:10px;cursor:pointer' },
-      h('input', { type: 'radio', name: 'shuffleMode', value: 'selected', checked: mode === 'selected' }),
-      h('span', null, h('b', null, 'Chỉ xáo trộn bài được chọn'), h('small', { class: 'muted' }, 'Chọn riêng từng bài bên dưới; bài không chọn giữ nguyên thứ tự.')));
-    allRadio.querySelector('input').addEventListener('change', () => { mode = 'all'; draw(); });
-    individualRadio.querySelector('input').addEventListener('change', () => { mode = 'selected'; draw(); });
-    const listBox = h('div', { class: 'card stack' }, h('div', { class: 'row between' }, h('b', null, `Bài trắc nghiệm (${list.length})`),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn small', type: 'button', onclick: () => { listBox.querySelectorAll('input[data-quiz-id]').forEach((x) => { x.checked = true; chosenIds.add(String(x.dataset.quizId)); }); } }, 'Chọn tất cả'),
-        h('button', { class: 'btn small', type: 'button', onclick: () => { listBox.querySelectorAll('input[data-quiz-id]').forEach((x) => { x.checked = false; chosenIds.delete(String(x.dataset.quizId)); }); } }, 'Bỏ chọn'))));
-    if (!list.length) listBox.append(h('p', { class: 'muted' }, 'Môn này chưa có bài trắc nghiệm.'));
+    const countOn = () => list.filter((x) => chosenIds.has(String(x.id))).length;
+    const counter = h('span', { class: 'qs-count' });
+    const refreshCount = () => { counter.textContent = mode === 'all' ? `Tất cả ${list.length} bài` : `Đã chọn ${countOn()}/${list.length} bài`; };
+
+    const opt = (value, title, desc) => {
+      const input = h('input', { type: 'radio', name: 'shuffleMode', value, checked: mode === value });
+      const el = h('label', { class: 'qs-opt' + (mode === value ? ' on' : '') }, input, h('span', null, h('b', null, title), h('small', null, desc)));
+      input.addEventListener('change', () => { mode = value; draw(); });
+      return el;
+    };
+    const opts = h('div', { class: 'qs-opts' },
+      opt('all', 'Xáo trộn toàn bộ môn', 'Tự động áp dụng cho tất cả bài trắc nghiệm hiện có và bài trắc nghiệm mới của môn này.'),
+      opt('selected', 'Chỉ xáo trộn bài được chọn', 'Chọn một hoặc nhiều bài bên dưới; các bài không chọn giữ thứ tự ban đầu.'));
+
+    const rows = h('div', { class: 'qs-list' + (mode === 'all' ? ' off' : '') });
     list.forEach((item) => {
       const cb = h('input', { type: 'checkbox', 'data-quiz-id': item.id, checked: chosenIds.has(String(item.id)), disabled: mode === 'all' });
-      cb.addEventListener('change', () => { if (cb.checked) chosenIds.add(String(item.id)); else chosenIds.delete(String(item.id)); });
-      listBox.append(h('label', { class: 'row', style: 'padding:10px 0;border-top:1px solid var(--line);cursor:pointer' }, cb,
-        h('span', { class: 'grow' }, h('b', null, item.title), h('small', { class: 'muted' }, ` · ${item.size || 0} câu`))));
+      cb.addEventListener('change', () => { if (cb.checked) chosenIds.add(String(item.id)); else chosenIds.delete(String(item.id)); refreshCount(); });
+      rows.append(h('label', { class: 'qs-row' }, cb,
+        h('span', null, h('b', null, item.title), h('small', null, `${item.size || 0} câu hỏi`))));
     });
-    choices.replaceChildren(allRadio, individualRadio, listBox);
-    status.textContent = mode === 'all' ? 'Toàn bộ bài trắc nghiệm trong môn này sẽ được xáo trộn.' : 'Chọn những bài muốn xáo trộn.';
+    const setAll = (on) => { rows.querySelectorAll('input[data-quiz-id]').forEach((x) => { x.checked = on; if (on) chosenIds.add(String(x.dataset.quizId)); else chosenIds.delete(String(x.dataset.quizId)); }); refreshCount(); };
+    const tools = h('div', { class: 'qs-tools' },
+      h('button', { class: 'btn small', type: 'button', disabled: mode === 'all' || !list.length, onclick: () => setAll(true) }, 'Chọn tất cả'),
+      h('button', { class: 'btn small', type: 'button', disabled: mode === 'all' || !list.length, onclick: () => setAll(false) }, 'Bỏ chọn'));
+
+    refreshCount();
+    status.textContent = '';
+    body.replaceChildren(
+      h('h3', null, h('span', { class: 'qs-step' }, '2'), 'Phạm vi xáo trộn'),
+      h('p', { class: 'qs-sub' }, 'Môn: ', h('b', null, subject), ` · ${list.length} bài trắc nghiệm`),
+      opts,
+      h('h3', { style: 'margin-top:22px' }, h('span', { class: 'qs-step' }, '3'), 'Chọn bài trắc nghiệm'),
+      h('div', { class: 'qs-listhead' }, counter, tools),
+      list.length ? rows : h('div', { class: 'qs-empty' }, 'Môn này chưa có bài trắc nghiệm.'),
+      h('p', { class: 'qs-hint' }, 'Khi bật xáo trộn: Phần 1 đảo câu và thứ tự đáp án; Phần 2 đảo câu và thứ tự các ý a, b, c, d…; Phần 3 đảo câu. Đáp án đúng, điểm và giải thích vẫn được giữ nguyên; câu hỏi chùm vẫn đi liền nhau.'),
+      h('div', { class: 'qs-actions' }, save, h('a', { class: 'btn', href: '#/' }, 'Quay lại bài học'), status));
   };
+
   subjectSelect.addEventListener('change', () => {
     subject = subjectSelect.value;
     mode = settings.allSubjects.includes(subject) ? 'all' : 'selected';
@@ -214,14 +248,12 @@ export async function quizShufflePage(ctx) {
     }
     settings.allSubjects = [...new Set(settings.allSubjects)];
     settings.lessonIds = [...new Set(settings.lessonIds)];
-    try { localStorage.setItem(key, JSON.stringify(settings)); toast('Đã lưu cài đặt xáo trộn.', 'ok'); draw(); }
+    try { localStorage.setItem(key, JSON.stringify(settings)); draw(); status.textContent = '✓ Đã lưu'; toast('Đã lưu cài đặt xáo trộn.', 'ok'); }
     catch { toast('Không thể lưu cài đặt trong bộ nhớ trình duyệt.', 'err'); }
   });
   draw();
-  root.append(heading, subjectBar, choices, status, save,
-    h('div', { class: 'card' },
-      h('b', null, 'Cách xáo trộn'),
-      h('p', { class: 'muted' }, 'Phần 1: đảo thứ tự câu và đáp án. Phần 2: đảo thứ tự câu và các ý a, b, c, d… Phần 3: đảo thứ tự câu. Đáp án đúng, điểm và giải thích được giữ nguyên. Câu hỏi chùm vẫn đi liền nhau.')));
+  root.append(heading, subjectSec, body);
+  enhancePickers(subjectSec);
   return root;
 }
 
