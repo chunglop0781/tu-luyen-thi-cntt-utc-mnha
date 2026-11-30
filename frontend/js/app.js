@@ -5,7 +5,7 @@ import { loginPage } from './pages/auth.js';
 import { homePage, historyPage } from './pages/home.js';
 import { essayEditor } from './pages/editors.js';
 import { essayPractice } from './pages/practice.js';
-import { quizEditorPage, quizPracticePage } from './pages/quiz.js';
+import { quizEditorPage, quizPracticePage, quizShufflePage } from './pages/quiz.js';
 import { submissionPage, sharedSubmissionPage } from './pages/submission.js';
 import { settingsPage, aiSettingsPage } from './pages/settings.js';
 import { promptsPage, promptEditorPage } from './pages/prompts.js';
@@ -32,6 +32,7 @@ const routes = [
   [/^\/essay\/new$/, (c) => essayEditor(c, null)],
   [/^\/essay\/([a-f0-9_]+)\/edit$/, (c, m) => essayEditor(c, m[1])],
   [/^\/essay\/([a-f0-9_]+)$/, (c, m) => essayPractice(c, m[1])],
+  [/^\/quiz-shuffle$/, quizShufflePage],
   [/^\/quiz\/new$/, (c) => quizEditorPage(c, null)],
   [/^\/quiz\/([a-f0-9_]+)\/edit$/, (c, m) => quizEditorPage(c, m[1])],
   [/^\/quiz\/([a-f0-9_]+)$/, (c, m) => quizPracticePage(c, m[1])],
@@ -58,7 +59,7 @@ function renderTop() {
   top.replaceChildren(
     h('a', { class: 'brand', href: '#/' }, logo(), h('div', null, h('b', null, 'Tự luyện thi của mnha'))),
     s ? h('nav', null,
-      link('#/', 'Bài của tôi'), link('#/apps', 'Ứng dụng'), link('#/history', 'Lịch sử'), link('#/prompts', 'Prompt AI'), link('#/settings', 'Cài đặt'),
+      link('#/', 'Bài của tôi'), link('#/apps', 'Ứng dụng'), link('#/history', 'Lịch sử'), link('#/prompts', 'Prompt AI'), link('#/quiz-shuffle', '🔀 Xáo trộn'), link('#/settings', 'Cài đặt'),
       h('span', { class: 'me' }, themeToggle(), h('span', { class: 'avatar' }, (s.user.email || s.user.displayName || s.user.username || '?').trim().charAt(0).toUpperCase()),
         h('span', { class: 'who', title: s.user.email || s.user.username }, s.user.email || s.user.username),   // email đăng nhập; tài khoản cũ chưa có email thì hiện tên đăng nhập
         h('button', { class: 'btn small ghost', onclick: async () => { await logout(); go('/login'); } }, 'Đăng xuất'))) : null,

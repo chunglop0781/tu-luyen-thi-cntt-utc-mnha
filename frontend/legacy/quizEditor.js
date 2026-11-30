@@ -980,7 +980,6 @@ export function mountQuizEditor(CFG, bridge) {
 
         var body = {
             subject: $("fSubject").value.trim(),
-            shuffle: !!($("fShuffle") && $("fShuffle").checked),
             title: $("fTitle").value.trim(),
             maxScore: toNum($("fMax").value, 10),
             duration: isUntimed() ? null : toNum($("fDuration").value, 20),

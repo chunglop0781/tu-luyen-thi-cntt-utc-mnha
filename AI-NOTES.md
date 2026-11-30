@@ -75,3 +75,6 @@ Khi cần một màn hình có sẵn ở bản cũ (`views/*.pug`, `public/js/*.
 
 - **Fix mất link ảnh sau khi up ảnh rồi Lưu** (`frontend/legacy/quizEditor.js`): cùng lỗi và cùng cách sửa như bản `temp/` (cờ `taDirty` + `keepImages()` thay cho so với `CFG.raw`). CHƯA thử trên trình duyệt thật.
 - **Fix thẻ `<sup>/<sub>/<i>/<em>/<u>/<code>` hiện nguyên chữ** ở đề + đáp án: `frontend/legacy/quizTake.js` (`etxt`) và `frontend/js/pages/quizResult.js` (`hl`, dựng DOM đệ quy, không dùng innerHTML).
+
+- **Cài đặt xáo trộn riêng cho Tự luyện thi**: thêm trang `#/quiz-shuffle` ở thanh điều hướng; chọn môn rồi bật toàn môn hoặc tick từng bài. Cấu hình lưu trong `localStorage` theo trình duyệt/tài khoản đang dùng, không thay đổi đề gốc. Khi làm bài, đảo câu trong từng phần, đảo thứ tự lựa chọn phần 1 và các ý phần 2; giữ ID gốc để chấm đúng và lưu thứ tự trong lượt làm để tải lại không đổi. Đã bỏ checkbox xáo trộn khỏi trang soạn đề; cấu hình chỉ nằm ở trang riêng.
+- **Sửa lỗi xáo trộn**: xem CHANGES-xao-tron.md.

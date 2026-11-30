@@ -362,7 +362,7 @@ export function mountQuizTake(CFG, bridge) {
                 return '<label class="option' + (on ? " selected" : "") + (multi ? " multi" : "") + (dis ? " disabled" : "") + '">' +
                     '<input type="' + (multi ? "checkbox" : "radio") + '" name="q-' + esc(q.id) + '" value="' + esc(o.key) + '"' +
                     (on ? " checked" : "") + (dis ? " disabled" : "") + ">" +
-                    '<span class="option-letter">' + esc(o.key || LETTERS[i]) + "</span>" +
+                    '<span class="option-letter">' + esc(CFG.shuffle ? LETTERS[i] : (o.key || LETTERS[i])) + "</span>" +
                     '<span class="option-text">' + etxt(o.text) + "</span></label>";
             }).join("") + "</div>";
         } else if (q.part === "tf") {
@@ -633,7 +633,7 @@ export function mountQuizTake(CFG, bridge) {
                 var isRight = right.indexOf(o.key) !== -1, isMine = picked.indexOf(o.key) !== -1;
                 var cls = isRight ? " correct-option" : (isMine ? " wrong-option" : "");
                 var tag = isRight ? '<strong class="answer-tag">ĐÁP ÁN ĐÚNG</strong>' : (isMine ? '<strong class="your-answer-tag">BẠN CHỌN</strong>' : "");
-                return '<div class="review-option' + cls + '"><span class="option-letter">' + esc(o.key || LETTERS[oi]) + "</span><span>" + etxt(o.text) + "</span>" + tag + "</div>";
+                return '<div class="review-option' + cls + '"><span class="option-letter">' + esc(CFG.shuffle ? LETTERS[oi] : (o.key || LETTERS[oi])) + "</span><span>" + etxt(o.text) + "</span>" + tag + "</div>";
             }).join("") + "</div>";
         } else if (q.part === "tf") {
             inner = '<div class="review-options">' + (q.statements || []).map(function (st, si) {
