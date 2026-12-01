@@ -5,7 +5,7 @@ import { loginPage } from './pages/auth.js';
 import { homePage, historyPage } from './pages/home.js';
 import { essayEditor } from './pages/editors.js';
 import { essayPractice } from './pages/practice.js';
-import { quizEditorPage, quizPracticePage, quizShufflePage } from './pages/quiz.js';
+import { quizEditorPage, quizPracticePage, quizShufflePage, quizShuffleSubjectPage } from './pages/quiz.js';
 import { submissionPage, sharedSubmissionPage } from './pages/submission.js';
 import { settingsPage, aiSettingsPage } from './pages/settings.js';
 import { promptsPage, promptEditorPage } from './pages/prompts.js';
@@ -33,6 +33,7 @@ const routes = [
   [/^\/essay\/([a-f0-9_]+)\/edit$/, (c, m) => essayEditor(c, m[1])],
   [/^\/essay\/([a-f0-9_]+)$/, (c, m) => essayPractice(c, m[1])],
   [/^\/quiz-shuffle$/, quizShufflePage],
+  [/^\/quiz-shuffle\/(.+)$/, (c, m) => quizShuffleSubjectPage(c, m[1])],
   [/^\/quiz\/new$/, (c) => quizEditorPage(c, null)],
   [/^\/quiz\/([a-f0-9_]+)\/edit$/, (c, m) => quizEditorPage(c, m[1])],
   [/^\/quiz\/([a-f0-9_]+)$/, (c, m) => quizPracticePage(c, m[1])],
@@ -54,7 +55,7 @@ export const go = (path) => { location.hash = '#' + path; };
 function renderTop() {
   const s = session.get();
   const cur = '#' + (location.hash.replace(/^#/, '').split('?')[0] || '/');
-  const link = (href, text) => h('a', { href, class: cur === href || (href === '#/settings' && cur.startsWith('#/settings')) || (href === '#/prompts' && cur.startsWith('#/prompts')) || (href === '#/apps' && /^#\/(apps|flashcards?)(\/|$)/.test(cur)) ? 'on' : '' }, text);
+  const link = (href, text) => h('a', { href, class: cur === href || (href === '#/settings' && cur.startsWith('#/settings')) || (href === '#/prompts' && cur.startsWith('#/prompts')) || (href === '#/quiz-shuffle' && cur.startsWith('#/quiz-shuffle')) || (href === '#/apps' && /^#\/(apps|flashcards?)(\/|$)/.test(cur)) ? 'on' : '' }, text);
   top.hidden = !s;                                  // chưa đăng nhập: trang đăng nhập tự có logo riêng
   top.replaceChildren(
     h('a', { class: 'brand', href: '#/' }, logo(), h('div', null, h('b', null, 'Tự luyện thi của mnha'))),

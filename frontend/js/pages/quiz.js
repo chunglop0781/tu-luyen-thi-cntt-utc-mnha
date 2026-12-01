@@ -4,7 +4,6 @@ import { promptPicker } from './prompts.js';
 import { historyBtnHtml, historyTarget } from '../historyBtn.js';
 import { mountQuizEditor } from '../../legacy/quizEditor.js';
 import { mountQuizTake } from '../../legacy/quizTake.js';
-import { enhancePickers } from '../aiName.js';
 
 /* Trang tạo / làm trắc nghiệm 3 phần — chuyển nguyên từ bản cũ luyen-thi-cntt-utc-mnha:
    views/admin/quiz-form.pug + public/js/quizEditor.js + css/quiz-form.css (tạo)
@@ -149,8 +148,10 @@ function quizShuffleStorageKey() {
   } catch { return 'utc.quiz.shuffle.settings.v1:default'; }
 }
 
-// Trang cấu hình xáo trộn riêng: chọn toàn môn hoặc từng bài trắc nghiệm (dàn trang như /admin/quiz-shuffle của luyen-thi).
-export async function quizShufflePage(ctx) {
+// ── Cài đặt xáo trộn: chia theo môn (giống /admin/quiz-shuffle của luyen-thi) ──
+//   #/quiz-shuffle           → danh sách môn (mỗi môn một thẻ, có nút xoá xáo trộn của môn)
+//   #/quiz-shuffle/<tên môn> → trang riêng của môn: bật cả môn / chọn bài, xoá xáo trộn của môn và của từng bài
+async function loadShuffleState() {
   const ov = await get('/api/overview');
   const quizzes = (ov.items || []).filter((x) => x.type === 'quiz');
   const subjects = [...new Set(quizzes.map((x) => x.subject || '').filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
@@ -158,88 +159,150 @@ export async function quizShufflePage(ctx) {
   let settings = {};
   try { settings = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch { settings = {}; }
   settings.allSubjects = Array.isArray(settings.allSubjects) ? settings.allSubjects : [];
-  settings.lessonIds = Array.isArray(settings.lessonIds) ? settings.lessonIds : [];
-  const chosenIds = new Set(settings.lessonIds.map(String));
-  const selectedFromUrl = ctx.query.get('subject') || '';
-  let subject = subjects.includes(selectedFromUrl) ? selectedFromUrl : (subjects[0] || '');
-  const root = h('div', { class: 'qs' });
+  settings.lessonIds = Array.isArray(settings.lessonIds) ? settings.lessonIds.map(String) : [];
+  const persist = () => { try { localStorage.setItem(key, JSON.stringify(settings)); return true; } catch { toast('Không thể lưu cài đặt trong bộ nhớ trình duyệt.', 'err'); return false; } };
+  const lessonsOf = (name) => quizzes.filter((x) => (x.subject || '') === name);
+  // Trạng thái một môn: all = cả môn · some = một số bài · none = chưa bật
+  const stateOf = (name) => {
+    const list = lessonsOf(name);
+    const whole = settings.allSubjects.includes(name);
+    const own = list.filter((x) => settings.lessonIds.includes(String(x.id)));
+    return { list, whole, own, status: whole ? 'all' : (own.length ? 'some' : 'none'), count: whole ? list.length : own.length };
+  };
+  // Xoá TOÀN BỘ xáo trộn của môn (cài cả môn + cài riêng từng bài của môn)
+  const clearSubject = (name) => {
+    const ids = lessonsOf(name).map((x) => String(x.id));
+    settings.allSubjects = settings.allSubjects.filter((x) => x !== name);
+    settings.lessonIds = settings.lessonIds.filter((id) => !ids.includes(id));
+    return persist();
+  };
+  const clearLesson = (id) => { settings.lessonIds = settings.lessonIds.filter((x) => String(x) !== String(id)); return persist(); };
+  return { quizzes, subjects, settings, persist, lessonsOf, stateOf, clearSubject, clearLesson };
+}
 
+const qsBadge = (status) => h('span', { class: 'qs-badge ' + status }, status === 'all' ? 'Xáo trộn cả môn' : status === 'some' ? 'Một số bài' : 'Chưa bật');
+const qsTrash = (label, fn) => h('button', { class: 'btn small danger', type: 'button', onclick: fn }, label);
+
+export async function quizShufflePage(ctx) {
+  // Link cũ dạng #/quiz-shuffle?subject=<tên> → chuyển sang trang riêng của môn.
+  const legacy = ctx.query.get('subject');
+  if (legacy) { ctx.go('/quiz-shuffle/' + encodeURIComponent(legacy)); return h('div'); }
+
+  const st = await loadShuffleState();
+  const root = h('div', { class: 'qs' });
   const heading = h('div', { class: 'qs-head' },
     h('div', null,
       h('a', { class: 'qs-back', href: '#/' }, '← Bài của tôi'),
       h('h2', null, '🔀 Cài đặt xáo trộn'),
-      h('p', null, 'Chọn một môn, sau đó bật cho toàn bộ bài trắc nghiệm hoặc chỉ những bài bạn chọn.')));
-
-  // Mục "Đã cài xáo trộn": môn là mẹ, bài là con — xoá thủ công từng cài đặt (cài theo môn thì xoá cài của môn, cài theo bài thì xoá cài của bài).
-  const persist = () => { try { localStorage.setItem(key, JSON.stringify(settings)); return true; } catch { toast('Không thể lưu cài đặt trong bộ nhớ trình duyệt.', 'err'); return false; } };
-  const appliedSec = h('section', { class: 'qs-sec' });
-  let onRemoved = () => {};
-  const removeSubjectSetting = (name) => {
-    if (!window.confirm(`Xoá cài xáo trộn của môn "${name}"?\nCác bài của môn sẽ trở về thứ tự ban đầu (trừ bài được cài riêng).`)) return;
-    settings.allSubjects = settings.allSubjects.filter((x) => x !== name);
-    if (persist()) { toast('Đã xoá cài xáo trộn của môn.', 'ok'); drawApplied(); onRemoved(); }
-  };
-  const removeLessonSetting = (id, title) => {
-    if (!window.confirm(`Xoá cài xáo trộn của bài "${title}"?`)) return;
-    settings.lessonIds = settings.lessonIds.filter((x) => String(x) !== String(id));
-    chosenIds.delete(String(id));
-    if (persist()) { toast('Đã xoá cài xáo trộn của bài.', 'ok'); drawApplied(); onRemoved(); }
-  };
-  function drawApplied() {
-    const byId = new Map(quizzes.map((x) => [String(x.id), x]));
-    const subjectNames = [...new Set([...settings.allSubjects, ...settings.lessonIds.map((id) => (byId.get(String(id)) || {}).subject || '').filter(Boolean)])]
-      .sort((a, b) => a.localeCompare(b, 'vi'));
-    const orphanIds = settings.lessonIds.filter((id) => !byId.has(String(id)));
-    const trashBtn = (label, fn) => h('button', { class: 'btn small danger', type: 'button', onclick: fn }, label);
-    const groups = subjectNames.map((name) => {
-      const wholeSubject = settings.allSubjects.includes(name);
-      const lessonsOfSubject = quizzes.filter((x) => (x.subject || '') === name);
-      const own = settings.lessonIds.filter((id) => byId.has(String(id)) && (byId.get(String(id)).subject || '') === name);
-      const head = h('div', { class: 'qs-ap-parent' },
-        h('span', null, h('b', null, '📚 ' + name), h('small', null, wholeSubject ? `Xáo trộn toàn bộ môn · ${lessonsOfSubject.length} bài` : `Xáo trộn một số bài · ${own.length} bài`)),
-        wholeSubject ? trashBtn('🗑 Xoá cài của môn', () => removeSubjectSetting(name)) : null);
-      const kids = [];
-      if (wholeSubject) lessonsOfSubject.forEach((q) => { if (!own.map(String).includes(String(q.id))) kids.push(h('div', { class: 'qs-ap-child qs-ap-inherit' }, h('span', null, h('b', null, q.title), h('small', null, 'xáo trộn theo cài đặt của môn')))); });
-      own.forEach((id) => { const q = byId.get(String(id)); kids.push(h('div', { class: 'qs-ap-child' }, h('span', null, h('b', null, q.title), h('small', null, 'cài riêng cho bài')), trashBtn('🗑 Xoá cài của bài', () => removeLessonSetting(id, q.title)))); });
-      return h('div', { class: 'qs-ap-group' }, head, kids.length ? h('div', { class: 'qs-ap-kids' }, ...kids) : null);
-    });
-    if (orphanIds.length) {
-      groups.push(h('div', { class: 'qs-ap-group' },
-        h('div', { class: 'qs-ap-parent' }, h('span', null, h('b', null, '❓ Bài không còn tồn tại'), h('small', null, 'bài đã bị xoá nhưng cài đặt vẫn còn'))),
-        h('div', { class: 'qs-ap-kids' }, ...orphanIds.map((id) => h('div', { class: 'qs-ap-child' }, h('span', null, h('b', null, 'Bài ' + String(id)), h('small', null, 'không tìm thấy')), trashBtn('🗑 Xoá cài của bài', () => removeLessonSetting(id, String(id))))))));
-    }
-    appliedSec.replaceChildren(
-      h('h3', null, h('span', { class: 'qs-step' }, '✓'), 'Môn / bài đã cài xáo trộn'),
-      h('p', { class: 'qs-sub' }, groups.length ? 'Môn là mục cha, bài là mục con. Bấm xoá để bỏ cài xáo trộn (không xoá môn hay bài).' : 'Chưa có môn hay bài nào được cài xáo trộn.'),
-      groups.length ? h('div', { class: 'qs-ap' }, ...groups) : null);
-  }
-  drawApplied();
-
-  if (!subjects.length) {
-    root.append(heading, appliedSec, h('div', { class: 'qs-empty' }, 'Chưa có bài trắc nghiệm nào để cài đặt xáo trộn.'));
+      h('p', null, 'Chọn một môn để bật / tắt xáo trộn cho cả môn hoặc từng bài trắc nghiệm.')));
+  if (!st.subjects.length && !st.settings.allSubjects.length && !st.settings.lessonIds.length) {
+    root.append(heading, h('div', { class: 'qs-empty' }, 'Chưa có bài trắc nghiệm nào để cài đặt xáo trộn.'));
     return root;
   }
 
-  // 1. Chọn môn — ô chọn có tìm kiếm + cuộn (cùng bộ subjectPicker với trang /practice của luyen-thi)
-  const subjectSelect = h('select', { name: 'subject', 'aria-label': 'Môn học', 'data-subject-picker': '', class: 'w-full' },
-    ...subjects.map((name) => h('option', { value: name, selected: name === subject }, name)));
-  const subjectSec = h('section', { class: 'qs-sec' },
-    h('h3', null, h('span', { class: 'qs-step' }, '1'), 'Chọn môn học'),
-    h('p', { class: 'qs-sub' }, `${subjects.length} môn có bài trắc nghiệm — gõ để tìm nhanh.`),
-    h('div', null, subjectSelect));
+  const holder = h('div');
+  let q = '';
+  const search = h('input', { type: 'search', class: 'qs-search', placeholder: 'Tìm môn học…', 'aria-label': 'Tìm môn học' });
+  search.addEventListener('input', () => { q = search.value.trim().toLowerCase(); draw(); });
 
-  // 2 + 3. Phạm vi & danh sách bài
+  function draw() {
+    const byId = new Map(st.quizzes.map((x) => [String(x.id), x]));
+    const applied = st.subjects.filter((n) => st.stateOf(n).status !== 'none').length;
+    const cards = st.subjects.filter((n) => !q || n.toLowerCase().includes(q)).map((name) => {
+      const s = st.stateOf(name);
+      return h('div', { class: 'qs-card' + (s.status === 'none' ? '' : ' on') },
+        h('a', { class: 'qs-card-main', href: '#/quiz-shuffle/' + encodeURIComponent(name) },
+          h('div', { class: 'qs-card-top' }, h('span', { class: 'qs-ico' }, '🔀'), qsBadge(s.status)),
+          h('h3', null, name),
+          h('p', null, `${s.list.length} bài trắc nghiệm` + (s.status !== 'none' ? ` · ${s.count} bài đang xáo trộn` : ''))),
+        h('div', { class: 'qs-card-foot' },
+          h('a', { href: '#/quiz-shuffle/' + encodeURIComponent(name) }, 'Cài đặt →'),
+          s.status !== 'none' ? qsTrash('🗑 Xoá xáo trộn môn', () => {
+            if (!window.confirm(`Xoá toàn bộ xáo trộn của môn "${name}"?\nCả cài theo môn lẫn cài riêng từng bài đều được gỡ (không xoá môn hay bài).`)) return;
+            if (st.clearSubject(name)) { toast('Đã xoá toàn bộ xáo trộn của môn.', 'ok'); draw(); }
+          }) : null));
+    });
+    // Cài đặt còn sót: môn / bài đã bị xoá nhưng cài đặt vẫn còn
+    const orphanSubjects = st.settings.allSubjects.filter((n) => !st.subjects.includes(n));
+    const orphanLessons = st.settings.lessonIds.filter((id) => !byId.has(String(id)));
+    const orphan = (orphanSubjects.length || orphanLessons.length) ? h('section', { class: 'qs-sec' },
+      h('h3', null, '❓ Cài đặt còn sót'),
+      h('p', { class: 'qs-sub' }, 'Môn / bài đã bị xoá nhưng cài xáo trộn vẫn còn.'),
+      h('div', { class: 'qs-ap-group' }, h('div', { class: 'qs-ap-kids', style: 'border-top:0' },
+        ...orphanSubjects.map((n) => h('div', { class: 'qs-ap-child', style: 'padding-left:14px' }, h('span', null, h('b', null, 'Môn ' + n), h('small', null, 'không còn bài trắc nghiệm')), qsTrash('🗑 Xoá cài của môn', () => { st.settings.allSubjects = st.settings.allSubjects.filter((x) => x !== n); if (st.persist()) { toast('Đã xoá cài xáo trộn của môn.', 'ok'); draw(); } }))),
+        ...orphanLessons.map((id) => h('div', { class: 'qs-ap-child', style: 'padding-left:14px' }, h('span', null, h('b', null, 'Bài ' + String(id)), h('small', null, 'không tìm thấy')), qsTrash('🗑 Xoá cài của bài', () => { if (st.clearLesson(id)) { toast('Đã xoá cài xáo trộn của bài.', 'ok'); draw(); } })))))) : null;
+    holder.replaceChildren(
+      h('p', { class: 'qs-sub', style: 'margin:0' }, `${st.subjects.length} môn · ${applied} môn đang xáo trộn`),
+      cards.length ? h('div', { class: 'qs-grid' }, ...cards) : h('div', { class: 'qs-empty' }, q ? `Không tìm thấy môn "${q}".` : 'Chưa có môn nào.'),
+      orphan);
+  }
+  draw();
+  root.append(heading, search, holder);
+  return root;
+}
+
+export async function quizShuffleSubjectPage(ctx, rawName) {
+  let subject = rawName || '';
+  try { subject = decodeURIComponent(subject); } catch { /* giữ nguyên */ }
+  const st = await loadShuffleState();
+  const { settings } = st;
+  const root = h('div', { class: 'qs' });
+  if (!st.subjects.includes(subject)) {
+    root.append(h('div', { class: 'qs-head' }, h('div', null, h('a', { class: 'qs-back', href: '#/quiz-shuffle' }, '← Tất cả môn'), h('h2', null, '🔀 Cài đặt xáo trộn'))),
+      h('div', { class: 'qs-empty' }, `Không tìm thấy môn "${subject}" (hoặc môn chưa có bài trắc nghiệm).`));
+    return root;
+  }
+  const chosenIds = new Set(settings.lessonIds.map(String));
+  let mode = settings.allSubjects.includes(subject) ? 'all' : 'selected';
+
+  const heading = h('div', { class: 'qs-head' },
+    h('div', null,
+      h('a', { class: 'qs-back', href: '#/quiz-shuffle' }, '← Tất cả môn'),
+      h('h2', null, '🔀 Xáo trộn · ' + subject),
+      h('p', null, 'Bật xáo trộn cho cả môn hoặc chỉ những bài bạn chọn.')));
+
+  // Đang áp dụng: môn là mục cha, bài là mục con — nút xoá cho môn và cho từng bài
+  const appliedSec = h('section', { class: 'qs-sec' });
+  function drawApplied() {
+    const s = st.stateOf(subject);
+    const ownIds = s.own.map((x) => String(x.id));
+    const body = [h('h3', null, h('span', { class: 'qs-step' }, '✓'), 'Đang áp dụng')];
+    if (s.status === 'none') {
+      body.push(h('p', { class: 'qs-sub', style: 'margin:0' }, 'Môn này chưa được cài xáo trộn.'));
+    } else {
+      body.push(h('p', { class: 'qs-sub' }, 'Bấm xoá để bỏ xáo trộn (không xoá môn hay bài).'));
+      const kids = [];
+      s.list.forEach((x) => {
+        const own = ownIds.includes(String(x.id));
+        if (!s.whole && !own) return;
+        kids.push(h('div', { class: 'qs-ap-child' + (own ? '' : ' qs-ap-inherit') },
+          h('span', null, h('b', null, x.title), h('small', null, own ? 'cài riêng cho bài' : 'xáo trộn theo cài đặt của môn')),
+          own ? qsTrash('🗑 Xoá xáo trộn của bài', () => {
+            if (!window.confirm(`Xoá xáo trộn của bài "${x.title}"?`)) return;
+            if (st.clearLesson(x.id)) { chosenIds.delete(String(x.id)); toast('Đã xoá xáo trộn của bài.', 'ok'); refresh(); }
+          }) : null));
+      });
+      body.push(h('div', { class: 'qs-ap-group' },
+        h('div', { class: 'qs-ap-parent' },
+          h('span', null, h('b', null, '📚 ' + subject), h('small', null, s.whole ? `Xáo trộn toàn bộ môn · ${s.list.length} bài` : `Xáo trộn một số bài · ${s.count} bài`)),
+          qsTrash('🗑 Xoá xáo trộn của môn', () => {
+            if (!window.confirm(`Xoá toàn bộ xáo trộn của môn "${subject}"?\nCác bài sẽ về thứ tự ban đầu (cả cài theo môn lẫn cài riêng từng bài).`)) return;
+            if (st.clearSubject(subject)) { st.lessonsOf(subject).forEach((x) => chosenIds.delete(String(x.id))); toast('Đã xoá toàn bộ xáo trộn của môn.', 'ok'); refresh(); }
+          })),
+        kids.length ? h('div', { class: 'qs-ap-kids' }, ...kids) : null));
+    }
+    appliedSec.replaceChildren(...body);
+  }
+
+  // 1 + 2. Phạm vi & danh sách bài
   const body = h('section', { class: 'qs-sec' });
   const save = h('button', { class: 'btn primary', type: 'button' }, '💾 Lưu cài đặt');
   const status = h('span', { class: 'qs-status' });
-  let mode = settings.allSubjects.includes(subject) ? 'all' : 'selected';
+  const list = st.lessonsOf(subject);
 
   const draw = () => {
-    const list = quizzes.filter((x) => (x.subject || '') === subject);
-    const countOn = () => list.filter((x) => chosenIds.has(String(x.id))).length;
     const counter = h('span', { class: 'qs-count' });
-    const refreshCount = () => { counter.textContent = mode === 'all' ? `Tất cả ${list.length} bài` : `Đã chọn ${countOn()}/${list.length} bài`; };
-
+    const refreshCount = () => { counter.textContent = mode === 'all' ? `Tất cả ${list.length} bài` : `Đã chọn ${list.filter((x) => chosenIds.has(String(x.id))).length}/${list.length} bài`; };
     const opt = (value, title, desc) => {
       const input = h('input', { type: 'radio', name: 'shuffleMode', value, checked: mode === value });
       const el = h('label', { class: 'qs-opt' + (mode === value ? ' on' : '') }, input, h('span', null, h('b', null, title), h('small', null, desc)));
@@ -249,42 +312,34 @@ export async function quizShufflePage(ctx) {
     const opts = h('div', { class: 'qs-opts' },
       opt('all', 'Xáo trộn toàn bộ môn', 'Tự động áp dụng cho tất cả bài trắc nghiệm hiện có và bài trắc nghiệm mới của môn này.'),
       opt('selected', 'Chỉ xáo trộn bài được chọn', 'Chọn một hoặc nhiều bài bên dưới; các bài không chọn giữ thứ tự ban đầu.'));
-
     const rows = h('div', { class: 'qs-list' + (mode === 'all' ? ' off' : '') });
     list.forEach((item) => {
       const cb = h('input', { type: 'checkbox', 'data-quiz-id': item.id, checked: chosenIds.has(String(item.id)), disabled: mode === 'all' });
       cb.addEventListener('change', () => { if (cb.checked) chosenIds.add(String(item.id)); else chosenIds.delete(String(item.id)); refreshCount(); });
-      rows.append(h('label', { class: 'qs-row' }, cb,
-        h('span', null, h('b', null, item.title), h('small', null, `${item.size || 0} câu hỏi`))));
+      rows.append(h('label', { class: 'qs-row' }, cb, h('span', null, h('b', null, item.title), h('small', null, `${item.size || 0} câu hỏi`))));
     });
     const setAll = (on) => { rows.querySelectorAll('input[data-quiz-id]').forEach((x) => { x.checked = on; if (on) chosenIds.add(String(x.dataset.quizId)); else chosenIds.delete(String(x.dataset.quizId)); }); refreshCount(); };
     const tools = h('div', { class: 'qs-tools' },
       h('button', { class: 'btn small', type: 'button', disabled: mode === 'all' || !list.length, onclick: () => setAll(true) }, 'Chọn tất cả'),
       h('button', { class: 'btn small', type: 'button', disabled: mode === 'all' || !list.length, onclick: () => setAll(false) }, 'Bỏ chọn'));
-
     refreshCount();
     status.textContent = '';
     body.replaceChildren(
-      h('h3', null, h('span', { class: 'qs-step' }, '2'), 'Phạm vi xáo trộn'),
-      h('p', { class: 'qs-sub' }, 'Môn: ', h('b', null, subject), ` · ${list.length} bài trắc nghiệm`),
+      h('h3', null, h('span', { class: 'qs-step' }, '1'), 'Phạm vi xáo trộn'),
+      h('p', { class: 'qs-sub' }, `${list.length} bài trắc nghiệm trong môn này`),
       opts,
-      h('h3', { style: 'margin-top:22px' }, h('span', { class: 'qs-step' }, '3'), 'Chọn bài trắc nghiệm'),
+      h('h3', { style: 'margin-top:22px' }, h('span', { class: 'qs-step' }, '2'), 'Chọn bài trắc nghiệm'),
       h('div', { class: 'qs-listhead' }, counter, tools),
       list.length ? rows : h('div', { class: 'qs-empty' }, 'Môn này chưa có bài trắc nghiệm.'),
       h('p', { class: 'qs-hint' }, 'Khi bật xáo trộn: Phần 1 đảo câu và thứ tự đáp án; Phần 2 đảo câu và thứ tự các ý a, b, c, d…; Phần 3 đảo câu. Đáp án đúng, điểm và giải thích vẫn được giữ nguyên; câu hỏi chùm vẫn đi liền nhau.'),
-      h('div', { class: 'qs-actions' }, save, h('a', { class: 'btn', href: '#/' }, 'Quay lại bài học'), status));
+      h('div', { class: 'qs-actions' }, save, h('a', { class: 'btn', href: '#/quiz-shuffle' }, 'Quay lại danh sách môn'), status));
   };
+  const refresh = () => { mode = settings.allSubjects.includes(subject) ? 'all' : 'selected'; draw(); drawApplied(); };
 
-  subjectSelect.addEventListener('change', () => {
-    subject = subjectSelect.value;
-    mode = settings.allSubjects.includes(subject) ? 'all' : 'selected';
-    ctx.go('/quiz-shuffle?subject=' + encodeURIComponent(subject));
-  });
-  save.addEventListener('click', async () => {
-    if (!subject) return toast('Chưa có môn học chứa bài trắc nghiệm.', 'err');
-    const ids = quizzes.filter((x) => (x.subject || '') === subject).map((x) => String(x.id));
+  save.addEventListener('click', () => {
+    const ids = list.map((x) => String(x.id));
     settings.allSubjects = settings.allSubjects.filter((x) => x !== subject);
-    settings.lessonIds = [...chosenIds].filter((x) => !ids.includes(String(x)));
+    settings.lessonIds = settings.lessonIds.filter((x) => !ids.includes(String(x)));
     if (mode === 'all') {
       settings.allSubjects.push(subject);
       ids.forEach((id) => chosenIds.delete(id));
@@ -292,14 +347,12 @@ export async function quizShufflePage(ctx) {
       ids.forEach((id) => { if (chosenIds.has(id)) settings.lessonIds.push(id); });
     }
     settings.allSubjects = [...new Set(settings.allSubjects)];
-    settings.lessonIds = [...new Set(settings.lessonIds)];
-    try { localStorage.setItem(key, JSON.stringify(settings)); draw(); drawApplied(); status.textContent = '✓ Đã lưu'; toast('Đã lưu cài đặt xáo trộn.', 'ok'); }
-    catch { toast('Không thể lưu cài đặt trong bộ nhớ trình duyệt.', 'err'); }
+    settings.lessonIds = [...new Set(settings.lessonIds.map(String))];
+    if (st.persist()) { draw(); drawApplied(); status.textContent = '✓ Đã lưu'; toast('Đã lưu cài đặt xáo trộn.', 'ok'); }
   });
-  onRemoved = () => { mode = settings.allSubjects.includes(subject) ? 'all' : 'selected'; draw(); };
+  drawApplied();
   draw();
-  root.append(heading, appliedSec, subjectSec, body);
-  enhancePickers(subjectSec);
+  root.append(heading, appliedSec, body);
   return root;
 }
 
