@@ -201,14 +201,35 @@ export async function quizShufflePage(ctx) {
   }
 
   const holder = h('div');
-  let q = '';
-  const search = h('input', { type: 'search', class: 'qs-search', placeholder: 'Tìm môn học…', 'aria-label': 'Tìm môn học' });
-  search.addEventListener('input', () => { q = search.value.trim().toLowerCase(); draw(); });
+  // Bỏ dấu tiếng Việt để gõ "toan" vẫn ra "Toán"
+  const fold = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim();
+  let q = (ctx.query.get('q') || '').trim();
+
+  // Thanh tìm kiếm lấy từ trang /subjects của luyen-thi: ô có biểu tượng kính lúp + nút "Tìm" + "Xoá lọc"
+  const searchInput = h('input', { type: 'search', name: 'q', class: 'qs-search-input', value: q, placeholder: 'Tìm môn học theo tên…', autocomplete: 'off', 'aria-label': 'Tìm môn học' });
+  const searchIco = h('span', { class: 'qs-search-ico', 'aria-hidden': 'true' });
+  searchIco.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+  const clearBtn = h('button', { class: 'btn', type: 'button' }, 'Xoá lọc');
+  const searchForm = h('form', { class: 'qs-searchbar', role: 'search' },
+    h('div', { class: 'qs-searchbox' }, searchIco, searchInput),
+    h('button', { class: 'qs-search-go', type: 'submit' }, 'Tìm'),
+    clearBtn);
+  const applySearch = () => {
+    q = searchInput.value.trim();
+    clearBtn.hidden = !q;
+    try { history.replaceState(null, '', '#/quiz-shuffle' + (q ? '?q=' + encodeURIComponent(q) : '')); } catch { /* bỏ qua */ }
+    draw();
+  };
+  searchInput.addEventListener('input', applySearch);          // lọc ngay khi gõ
+  searchForm.addEventListener('submit', (e) => { e.preventDefault(); applySearch(); });
+  clearBtn.addEventListener('click', () => { searchInput.value = ''; applySearch(); searchInput.focus(); });
+  clearBtn.hidden = !q;
 
   function draw() {
     const byId = new Map(st.quizzes.map((x) => [String(x.id), x]));
     const applied = st.subjects.filter((n) => st.stateOf(n).status !== 'none').length;
-    const cards = st.subjects.filter((n) => !q || n.toLowerCase().includes(q)).map((name) => {
+    const needle = fold(q);
+    const cards = st.subjects.filter((n) => !needle || fold(n).includes(needle)).map((name) => {
       const s = st.stateOf(name);
       return h('div', { class: 'qs-card' + (s.status === 'none' ? '' : ' on') },
         h('a', { class: 'qs-card-main', href: '#/quiz-shuffle/' + encodeURIComponent(name) },
@@ -237,7 +258,7 @@ export async function quizShufflePage(ctx) {
       orphan);
   }
   draw();
-  root.append(heading, search, holder);
+  root.append(heading, searchForm, holder);
   return root;
 }
 

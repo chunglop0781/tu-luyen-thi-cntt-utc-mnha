@@ -14,3 +14,8 @@ Giống bản luyen-thi:
 - `frontend/css/quiz-shuffle.css`: kiểu thẻ môn.
 
 Cài đặt vẫn lưu ở localStorage như cũ (cùng khoá, trang làm bài không phải sửa). Chưa chạy thử trên trình duyệt thật; đã kiểm tra cú pháp JS.
+
+## Cập nhật: thanh tìm môn + sửa CSS
+- Trang `#/quiz-shuffle` có thanh tìm môn lấy từ `/subjects` của luyen-thi: ô có kính lúp, nút **Tìm**, nút **Xoá lọc**.
+  Lọc ngay khi gõ, gõ không dấu vẫn ra (vd. "toan" → "Toán"), giữ từ khoá trên URL (`#/quiz-shuffle?q=...`).
+- CSS: bỏ gạch chân cả thẻ khi rê chuột (do `a:hover` toàn cục), chữ thẻ luôn theo màu chữ chính, tiêu đề đổi màu khi rê.
