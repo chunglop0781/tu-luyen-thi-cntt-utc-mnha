@@ -170,8 +170,53 @@ export async function quizShufflePage(ctx) {
       h('h2', null, '🔀 Cài đặt xáo trộn'),
       h('p', null, 'Chọn một môn, sau đó bật cho toàn bộ bài trắc nghiệm hoặc chỉ những bài bạn chọn.')));
 
+  // Mục "Đã cài xáo trộn": môn là mẹ, bài là con — xoá thủ công từng cài đặt (cài theo môn thì xoá cài của môn, cài theo bài thì xoá cài của bài).
+  const persist = () => { try { localStorage.setItem(key, JSON.stringify(settings)); return true; } catch { toast('Không thể lưu cài đặt trong bộ nhớ trình duyệt.', 'err'); return false; } };
+  const appliedSec = h('section', { class: 'qs-sec' });
+  let onRemoved = () => {};
+  const removeSubjectSetting = (name) => {
+    if (!window.confirm(`Xoá cài xáo trộn của môn "${name}"?\nCác bài của môn sẽ trở về thứ tự ban đầu (trừ bài được cài riêng).`)) return;
+    settings.allSubjects = settings.allSubjects.filter((x) => x !== name);
+    if (persist()) { toast('Đã xoá cài xáo trộn của môn.', 'ok'); drawApplied(); onRemoved(); }
+  };
+  const removeLessonSetting = (id, title) => {
+    if (!window.confirm(`Xoá cài xáo trộn của bài "${title}"?`)) return;
+    settings.lessonIds = settings.lessonIds.filter((x) => String(x) !== String(id));
+    chosenIds.delete(String(id));
+    if (persist()) { toast('Đã xoá cài xáo trộn của bài.', 'ok'); drawApplied(); onRemoved(); }
+  };
+  function drawApplied() {
+    const byId = new Map(quizzes.map((x) => [String(x.id), x]));
+    const subjectNames = [...new Set([...settings.allSubjects, ...settings.lessonIds.map((id) => (byId.get(String(id)) || {}).subject || '').filter(Boolean)])]
+      .sort((a, b) => a.localeCompare(b, 'vi'));
+    const orphanIds = settings.lessonIds.filter((id) => !byId.has(String(id)));
+    const trashBtn = (label, fn) => h('button', { class: 'btn small danger', type: 'button', onclick: fn }, label);
+    const groups = subjectNames.map((name) => {
+      const wholeSubject = settings.allSubjects.includes(name);
+      const lessonsOfSubject = quizzes.filter((x) => (x.subject || '') === name);
+      const own = settings.lessonIds.filter((id) => byId.has(String(id)) && (byId.get(String(id)).subject || '') === name);
+      const head = h('div', { class: 'qs-ap-parent' },
+        h('span', null, h('b', null, '📚 ' + name), h('small', null, wholeSubject ? `Xáo trộn toàn bộ môn · ${lessonsOfSubject.length} bài` : `Xáo trộn một số bài · ${own.length} bài`)),
+        wholeSubject ? trashBtn('🗑 Xoá cài của môn', () => removeSubjectSetting(name)) : null);
+      const kids = [];
+      if (wholeSubject) lessonsOfSubject.forEach((q) => { if (!own.map(String).includes(String(q.id))) kids.push(h('div', { class: 'qs-ap-child qs-ap-inherit' }, h('span', null, h('b', null, q.title), h('small', null, 'xáo trộn theo cài đặt của môn')))); });
+      own.forEach((id) => { const q = byId.get(String(id)); kids.push(h('div', { class: 'qs-ap-child' }, h('span', null, h('b', null, q.title), h('small', null, 'cài riêng cho bài')), trashBtn('🗑 Xoá cài của bài', () => removeLessonSetting(id, q.title)))); });
+      return h('div', { class: 'qs-ap-group' }, head, kids.length ? h('div', { class: 'qs-ap-kids' }, ...kids) : null);
+    });
+    if (orphanIds.length) {
+      groups.push(h('div', { class: 'qs-ap-group' },
+        h('div', { class: 'qs-ap-parent' }, h('span', null, h('b', null, '❓ Bài không còn tồn tại'), h('small', null, 'bài đã bị xoá nhưng cài đặt vẫn còn'))),
+        h('div', { class: 'qs-ap-kids' }, ...orphanIds.map((id) => h('div', { class: 'qs-ap-child' }, h('span', null, h('b', null, 'Bài ' + String(id)), h('small', null, 'không tìm thấy')), trashBtn('🗑 Xoá cài của bài', () => removeLessonSetting(id, String(id))))))));
+    }
+    appliedSec.replaceChildren(
+      h('h3', null, h('span', { class: 'qs-step' }, '✓'), 'Môn / bài đã cài xáo trộn'),
+      h('p', { class: 'qs-sub' }, groups.length ? 'Môn là mục cha, bài là mục con. Bấm xoá để bỏ cài xáo trộn (không xoá môn hay bài).' : 'Chưa có môn hay bài nào được cài xáo trộn.'),
+      groups.length ? h('div', { class: 'qs-ap' }, ...groups) : null);
+  }
+  drawApplied();
+
   if (!subjects.length) {
-    root.append(heading, h('div', { class: 'qs-empty' }, 'Chưa có bài trắc nghiệm nào để cài đặt xáo trộn.'));
+    root.append(heading, appliedSec, h('div', { class: 'qs-empty' }, 'Chưa có bài trắc nghiệm nào để cài đặt xáo trộn.'));
     return root;
   }
 
@@ -248,11 +293,12 @@ export async function quizShufflePage(ctx) {
     }
     settings.allSubjects = [...new Set(settings.allSubjects)];
     settings.lessonIds = [...new Set(settings.lessonIds)];
-    try { localStorage.setItem(key, JSON.stringify(settings)); draw(); status.textContent = '✓ Đã lưu'; toast('Đã lưu cài đặt xáo trộn.', 'ok'); }
+    try { localStorage.setItem(key, JSON.stringify(settings)); draw(); drawApplied(); status.textContent = '✓ Đã lưu'; toast('Đã lưu cài đặt xáo trộn.', 'ok'); }
     catch { toast('Không thể lưu cài đặt trong bộ nhớ trình duyệt.', 'err'); }
   });
+  onRemoved = () => { mode = settings.allSubjects.includes(subject) ? 'all' : 'selected'; draw(); };
   draw();
-  root.append(heading, subjectSec, body);
+  root.append(heading, appliedSec, subjectSec, body);
   enhancePickers(subjectSec);
   return root;
 }

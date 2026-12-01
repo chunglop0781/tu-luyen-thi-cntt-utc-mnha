@@ -41,3 +41,17 @@
 
 .qs-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:18px}
 .qs-status{font-size:13px;color:var(--muted)}
+
+/* mục "Môn / bài đã cài xáo trộn": môn là mẹ, bài là con */
+.qs-ap{display:flex;flex-direction:column;gap:10px}
+.qs-ap-group{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.qs-ap-parent,.qs-ap-child{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px}
+.qs-ap-parent{background:var(--soft)}
+.qs-ap-parent b,.qs-ap-child b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.qs-ap-parent small,.qs-ap-child small{display:block;font-size:12.5px;color:var(--muted)}
+.qs-ap-parent>span,.qs-ap-child>span{flex:1;min-width:0}
+.qs-ap-kids{border-top:1px solid var(--line)}
+.qs-ap-child{padding-left:34px;border-top:1px solid var(--line)}
+.qs-ap-child:first-child{border-top:0}
+.qs-ap-inherit b{font-weight:500}
+.qs-ap .btn.danger{flex:none;color:#b91c1c;border-color:color-mix(in srgb,#b91c1c 45%,var(--line))}
