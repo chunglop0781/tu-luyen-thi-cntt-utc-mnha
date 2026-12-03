@@ -33,6 +33,13 @@ function hl(text) {
   return box;
 }
 const expl = (html) => safeHtml(html);
+/** Đáp án đã chọn, rút gọn để in trong ô của bản đồ câu hỏi: TN → "A" / "A,C"; Đúng/Sai → "ĐSĐS" (· = bỏ trống); điền → nội dung; chưa làm → "—". */
+const chosenLabel = (pk, q, itemById) => {
+  if (pk === 'tf') return (q.statements || []).map((st) => { const v = (itemById[st.id] || {}).studentAnswer; return v === true || v === 'true' ? 'Đ' : v === false || v === 'false' ? 'S' : '·'; }).join('') || '—';
+  const a = (itemById[q.id] || {}).studentAnswer;
+  if (isBlank(a)) return '—';
+  return Array.isArray(a) ? a.join(',') : String(a);
+};
 const imgOf = (src) => (src ? (/^\[img:/.test(src) ? rich(src) : h('img', { class: 'qr-img', src, loading: 'lazy', referrerpolicy: 'no-referrer' })) : null);
 
 export function renderQuizResult(s) {
@@ -53,7 +60,8 @@ export function renderQuizResult(s) {
         const it = itemById[q.id] || {}; status = it.correct ? 'correct' : isBlank(it.studentAnswer) ? 'blank' : 'wrong';
         if (it.earned != null) earned = it.earned;
       }
-      meta[q.id] = { no, status, earned, points: pts }; entries.push({ id: q.id, no, status });
+      const chosen = chosenLabel(pk, q, itemById);
+      meta[q.id] = { no, status, earned, points: pts }; entries.push({ id: q.id, no, status, chosen });
     }
   }
   const cnt = { correct: 0, wrong: 0, partial: 0, blank: 0 }; entries.forEach((e) => { cnt[e.status]++; });
@@ -81,8 +89,8 @@ export function renderQuizResult(s) {
   root.showAll = () => apply('all');
   const fb = (f, label) => { const b = h('button', { class: `qr-fbtn${f === 'all' ? ' active' : ''}`, type: 'button', 'data-filter': f, onclick: () => apply(f) }, label); fbtns.push(b); return b; };
   if (entries.length) root.append(h('div', { class: 'qr-card' },
-    h('div', { class: 'qr-title' }, 'Bản đồ câu hỏi'), h('div', { class: 'qr-sub' }, 'Bấm số câu để nhảy tới phần đáp án và giải thích.'),
-    h('div', { class: 'qr-grid' }, entries.map((e) => h('a', { class: `qr-cell qr-${e.status}`, href: `#review-${e.id}`, title: `Câu ${e.no} — ${ST[e.status].text}`, onclick: (ev) => { ev.preventDefault(); apply('all'); jump(e.id); } }, String(e.no)))),
+    h('div', { class: 'qr-title' }, 'Bản đồ câu hỏi'), h('div', { class: 'qr-sub' }, 'Bấm số câu để nhảy tới phần đáp án và giải thích. Chữ nhỏ dưới số câu là đáp án bạn đã chọn (— = chưa làm).'),
+    h('div', { class: 'qr-grid' }, entries.map((e) => h('a', { class: `qr-cell qr-${e.status}`, href: `#review-${e.id}`, title: `Câu ${e.no} — ${ST[e.status].text} · Bạn chọn: ${e.chosen}`, onclick: (ev) => { ev.preventDefault(); apply('all'); jump(e.id); } }, h('span', { class: 'qr-cell-no' }, String(e.no)), h('span', { class: 'qr-cell-ans' }, e.chosen)))),
     h('div', { class: 'qr-filter' }, fb('all', `Tất cả (${total})`), fb('wrong', `Sai / một phần (${cnt.wrong + cnt.partial})`), fb('blank', `Chưa làm (${cnt.blank})`), fb('correct', `Đúng (${cnt.correct})`))));
 
   // 🎧 Bài nghe
@@ -135,6 +143,14 @@ export function renderQuizResult(s) {
     });
     root.append(sec);
   }
+  // Nút "Lên đầu trang": chỉ hiện khi đã cuộn xuống; tự gỡ listener khi rời trang (nút không còn trong DOM).
+  const topBtn = h('button', { class: 'qr-totop', type: 'button', title: 'Lên đầu trang', 'aria-label': 'Lên đầu trang', onclick: () => window.scrollTo({ top: 0, behavior: 'smooth' }) }, '↑');
+  const onScroll = () => {
+    if (!root.isConnected && root.dataset.mounted) { window.removeEventListener('scroll', onScroll); return; }
+    if (root.isConnected) root.dataset.mounted = '1';
+    topBtn.classList.toggle('show', (window.scrollY || document.documentElement.scrollTop || 0) > 300);
+  };
+  root.append(topBtn); window.addEventListener('scroll', onScroll, { passive: true }); setTimeout(onScroll, 0);
   if (window.MathJax && window.MathJax.typesetPromise) setTimeout(() => window.MathJax.typesetPromise([root]).catch(() => {}), 0);
   return root;
 }
