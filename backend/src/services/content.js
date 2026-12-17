@@ -8,8 +8,10 @@ const { grade: gradeParts } = require('./quiz/grade');
 const qcfg = require('./quiz/config');
 const { gradeEssay } = require('./gemini');
 const { callAi } = require('./ai');
-const { analyzeQuiz } = require('./analysis');
+const { analyzeQuiz, analyzeIelts } = require('./analysis');
 const { createPrompts } = require('./prompts');
+const ielts = require('./ielts');
+const F = require('./ielts/fraction');
 const { PRESETS, MAX_PROVIDERS, geminiProvider, geminiClone, normalizeProviderInput, sanitizeDocument, findProvider, safeModel, publicProvider, publicPresets } = require('../aiModels');
 const { encryptText, decryptText, deriveKey } = require('../crypto');
 
@@ -36,7 +38,8 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
   const summary = (it, prev = {}) => ({
     id: it.id, type: it.type, title: it.title, subject: it.subject, tags: it.tags,
     createdAt: it.createdAt, updatedAt: it.updatedAt,
-    size: it.type === 'quiz' ? qcfg.PARTS.reduce((n, k) => n + ((it.parts && it.parts[k] && it.parts[k].questions.length) || 0), 0) : it.type === 'flashcard' ? ((it.cards && it.cards.length) || 0) : it.maxScore,
+    ...(it.kind ? { kind: it.kind } : {}),
+    size: it.type === 'quiz' && it.kind === 'ielts' ? ((it.counts && it.counts.total) || 0) : it.type === 'quiz' ? qcfg.PARTS.reduce((n, k) => n + ((it.parts && it.parts[k] && it.parts[k].questions.length) || 0), 0) : it.type === 'flashcard' ? ((it.cards && it.cards.length) || 0) : it.maxScore,
     attempts: prev.attempts || 0, bestPct: prev.bestPct == null ? null : prev.bestPct, lastAt: prev.lastAt || null,
     ...(prev.shareId ? { shareId: prev.shareId } : {}),
   });
@@ -79,13 +82,14 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     mustType(type); mustId(id);
     const r = await store.read('data', itemPath(uid, type, id));
     if (!r) throw new HttpError(404, 'Không tìm thấy bài', 'NOT_FOUND');
+    if (type === 'quiz' && r.data.kind === 'ielts') return { ...r.data, view: ielts.toStudentView(r.data.ielts), editable: ielts.toEditable(r.data.ielts) };   // view: không đáp án (trang làm bài); editable: cho trình soạn
     return type === 'quiz' && r.data.parts ? { ...r.data, raw: rawTexts(r.data) } : r.data;
   }
 
   async function putItem(uid, type, id, input) {
     mustType(type); mustId(id);
     const clean = type === 'essay' ? sanitizeEssay(input || {}) : type === 'flashcard' ? sanitizeFlashcard(input || {}) : sanitizeQuiz(input || {});
-    clean.promptId = await prompts.assertUsable(uid, type, clean.promptId);   // chỉ gắn prompt có thật, đúng loại (null = dùng mặc định)
+    clean.promptId = await prompts.assertUsable(uid, clean.kind === 'ielts' ? 'essay' : type, clean.promptId);   // IELTS: prompt chấm Writing = prompt tự luận   // chỉ gắn prompt có thật, đúng loại (null = dùng mặc định)
     const exist = await store.read('data', itemPath(uid, type, id), { fresh: true });
     const now = nowIso();
     const item = { id, ...clean, ownerId: uid, createdAt: exist ? exist.data.createdAt : now, updatedAt: now };
@@ -122,6 +126,12 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
       const score = Math.round((ok / total) * 100) / 10;
       Object.assign(sub, { score, max: 10, correctCount: ok, total, snapshot: { mode: item.mode, language: item.language, cards: item.cards } });
       pct = Math.round(score * 10);
+    } else if (type === 'quiz' && item.kind === 'ielts') {
+      const answers = ielts.sanitizeAnswers(item.ielts, input.answers);
+      const result = ielts.grade(item.ielts, answers, {});
+      sub.answers = answers;
+      Object.assign(sub, { kind: 'ielts', manual: {}, writingAi: {}, writingAiErrors: {}, score: result.score, max: result.maxScore, correctCount: result.correctCount, total: result.totalCount, result, snapshot: { kind: 'ielts', maxScore: item.maxScore, ielts: item.ielts } });
+      pct = result.maxScore ? Math.round((result.score / result.maxScore) * 100) : 0;
     } else if (type === 'quiz') {
       const answers = sanitizeAnswers(item, input.answers);
       const result = gradeParts({ maxScore: item.maxScore, parts: item.parts }, answers);
@@ -253,13 +263,14 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
       if (!r) return null;
       owner = r.data.ownerId; itemId = r.data.itemId;
     }
-    const it = isId(itemId) ? await store.read('data', itemPath(owner, sub.type, itemId)).catch(() => null) : null;
+    const it = isId(itemId) ? await store.read('data', itemPath(owner, sub.itemType || sub.type, itemId)).catch(() => null) : null;
     return prompts.resolve(owner, sub.type, it && it.data.promptId).catch(() => null);
   }
 
   /** Chấm AI bài tự luận bằng nhà cung cấp + key của CHÍNH người nộp. Bài từ link chia sẻ chỉ được chấm một lần (không "chấm lại cho tới khi cao điểm") và điểm được đẩy lên biểu đồ chung. */
   async function aiGrade(uid, id, wanted = {}) {
     const sub = await getSubmission(uid, id);
+    if (sub.kind === 'ielts') return aiGradeIelts(uid, id, sub, wanted);
     if (sub.type !== 'essay') throw new HttpError(400, 'Chỉ bài tự luận mới chấm AI', 'BAD_TYPE');
     const shared = sub.shareId && isId(sub.shareId) ? sub.shareId : null;
     const already = () => new HttpError(409, 'Bài làm từ link chia sẻ chỉ được chấm AI một lần', 'ALREADY_GRADED');
@@ -290,20 +301,54 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
   /** Phân tích AI cho bài trắc nghiệm: lỗ hổng kiến thức, vì sao sai từng câu, kế hoạch ôn. Lưu vào sub.aiAnalyses. */
   async function aiAnalyze(uid, id, wanted = {}) {
     const sub = await getSubmission(uid, id);
-    if (sub.type !== 'quiz') throw new HttpError(400, 'Chỉ bài trắc nghiệm mới phân tích AI', 'BAD_TYPE');
+    if (sub.type !== 'quiz') throw new HttpError(400, 'Chỉ bài trắc nghiệm / IELTS mới phân tích AI', 'BAD_TYPE');
+    const isIelts = sub.kind === 'ielts';
     const list = Array.isArray(sub.aiAnalyses) ? sub.aiAnalyses : [];
     if (list.length >= MAX_ANALYSES) throw new HttpError(429, `Đã phân tích tối đa ${MAX_ANALYSES} lần cho bài nộp này`, 'LIMIT');
     const last = list.length ? Date.parse(list[list.length - 1].at) : 0;
     if (last && Date.now() - last < ANALYSIS_COOLDOWN_MS) throw new HttpError(429, `Vui lòng chờ ${Math.ceil((ANALYSIS_COOLDOWN_MS - (Date.now() - last)) / 1000)} giây rồi thử lại`, 'COOLDOWN');
     const { provider, apiKey, model } = await resolveAi(uid, wanted);
-    const pr = await promptFor(uid, sub);
-    const out = await analyzeQuiz({ provider, apiKey, model, sub, studentName: wanted.studentName, template: pr && pr.content, fetchImpl, lookup });
+    const pr = isIelts ? null : await promptFor(uid, sub);        // IELTS: prompt gắn với bài là prompt chấm tự luận → phân tích dùng mẫu mặc định
+    const out = await (isIelts ? analyzeIelts : analyzeQuiz)({ provider, apiKey, model, sub, studentName: wanted.studentName, template: pr && pr.content, fetchImpl, lookup });
     const entry = { id: `an_${Date.now()}`, at: nowIso(), ...out, ...(pr && !sub.shareId ? { promptName: pr.name } : {}) };
     const next = await store.update('data', subPath(uid, id), (s) => {
       const cur = Array.isArray(s.aiAnalyses) ? s.aiAnalyses : [];
       if (cur.length >= MAX_ANALYSES) throw new HttpError(429, `Đã phân tích tối đa ${MAX_ANALYSES} lần cho bài nộp này`, 'LIMIT');
       s.aiAnalyses = cur.concat([entry]); return s;
     }, { message: `ai-analyze ${id}` });
+    return next;
+  }
+
+  const plainText = (html, max) => String(html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/[ \t]+/g, ' ').trim().slice(0, max || 4000);
+
+  /** IELTS: AI chấm các bài Writing bằng prompt chấm tự luận của chủ bài; điểm AI (thang 10) quy đổi bằng phân số về điểm tối đa của đề viết. Speaking đang bảo trì nên không chấm. */
+  async function aiGradeIelts(uid, id, sub, wanted) {
+    const quiz = sub.snapshot && sub.snapshot.ielts;
+    if (!quiz) throw new HttpError(400, 'Bài nộp thiếu đề', 'BAD_TYPE');
+    const todo = ielts.allQuestions(quiz).filter((x) => x.g.type === 'writing' && !ielts.MAINTENANCE_SKILLS.includes(x.sec.skill) && sub.answers && String(sub.answers[x.q.id] || '').trim());
+    if (!todo.length) throw new HttpError(400, 'Bài này không có phần Writing để chấm', 'VALIDATION');
+    const { provider, apiKey, model, keyName } = await resolveAi(uid, wanted);
+    const pr = await promptFor(uid, { itemId: sub.itemId, shareId: sub.shareId, type: 'essay', itemType: 'quiz' });
+    const manual = {}, writingAi = {}, errors = {};
+    for (const { q } of todo) {
+      try {
+        const essay = { prompt: plainText(q.prompt), modelAnswer: plainText(q.sampleHtml), rubric: [], maxScore: 10 };
+        const ai = await gradeEssay({ provider, apiKey, model, essay, answer: String(sub.answers[q.id]), template: pr && pr.content, strictness: pr && pr.strictness, studentName: wanted.studentName, fetchImpl, lookup });
+        const pts = F.parse(q.points) || F.parse('10');
+        manual[q.id] = F.str(F.div(F.mul(F.parse(String(ai.score)) || F.ZERO, pts), F.parse('10')));
+        writingAi[q.id] = { score: ai.score, max: 10, feedback: ai.feedback, strengths: ai.strengths, weaknesses: ai.weaknesses, model: ai.model, provider: ai.provider, at: nowIso(), ...(keyName ? { keyName } : {}), ...(pr ? { promptName: pr.name } : {}) };
+      } catch (e) { errors[q.id] = String((e && e.message) || e).slice(0, 300); }
+    }
+    if (!Object.keys(manual).length) throw new HttpError(502, 'AI chưa chấm được: ' + (Object.values(errors)[0] || 'lỗi không rõ'), 'AI_ERROR');
+    const next = await store.update('data', subPath(uid, id), (s) => {
+      s.manual = { ...(s.manual || {}), ...manual }; s.writingAi = { ...(s.writingAi || {}), ...writingAi }; s.writingAiErrors = errors;
+      const result = ielts.grade(quiz, s.answers || {}, s.manual);
+      s.result = result; s.score = result.score; s.max = result.maxScore; s.correctCount = result.correctCount; s.total = result.totalCount;
+      return s;
+    }, { message: `ai-grade ${id}` });
+    await patchIndexSub(uid, id, next.score, next.max);
+    const sidOut = next.shareId || (next.inShare && isId(next.inShare) ? next.inShare : null);
+    if (sidOut && next.score != null) await setResultScore(sidOut, { id, uid, n: String(wanted.studentName || '').slice(0, 60), at: next.submittedAt, score: next.score, max: next.max, by: String(keyName || '').slice(0, 80) });
     return next;
   }
 
@@ -348,6 +393,9 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     if (item.type === 'flashcard') {
       return { id: item.id, type: 'flashcard', title: item.title, subject: item.subject, description: item.description || '', mode: item.mode, language: item.language, updatedAt: item.updatedAt,
         cards: (item.cards || []).map((c) => ({ id: c.id, front: c.front, back: c.back, ipa: c.ipa || '', image: c.image || '' })) };
+    }
+    if (item.kind === 'ielts') {   // IELTS: chỉ gửi bản cho người làm (không đáp án) + đủ thông tin để hiện thông tin đề
+      return { id: item.id, type: 'quiz', kind: 'ielts', title: item.title, subject: item.subject, contentHtml: item.contentHtml || '', duration: item.duration === undefined ? 20 : item.duration, maxScore: item.maxScore, updatedAt: item.updatedAt, view: ielts.toStudentView(item.ielts) };
     }
     const out = { id: item.id, type: 'quiz', title: item.title, subject: item.subject, contentHtml: item.contentHtml || '', duration: item.duration === undefined ? 20 : item.duration, shuffle: !!item.shuffle, maxScore: item.maxScore, updatedAt: item.updatedAt, parts: {} };
     if (item.audioUrl) out.audioUrl = item.audioUrl;
@@ -409,6 +457,14 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     return images.download(doc.ownerId, imageId);
   }
 
+  /** Audio IELTS trong đề chia sẻ: chỉ khung thật sự nằm trong đề, giải mã bằng khoá của chủ bài. */
+  async function sharedAudio(uid, sid, frameId) {
+    const { doc } = await loadShare(sid, uid);
+    const item = await sharedItem(doc);
+    if (item.kind !== 'ielts' || !(item.images || []).includes(frameId)) throw new HttpError(404, 'Không có audio', 'NOT_FOUND');
+    return images.downloadBlob(doc.ownerId, frameId);
+  }
+
   async function recordResult(sid, entry) {
     await store.update('data', sharePath(sid), (d) => {
       if (!d) return undefined;
@@ -461,6 +517,11 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
       const score = Math.round((ok / total) * 100) / 10;
       sub = { ...common, type: 'flashcard', ok, total, score, max: 10, correctCount: ok, snapshot: { mode: item.mode, language: item.language, cards: item.cards } };
       pct = Math.round(score * 10);
+    } else if (item.kind === 'ielts') {
+      const answers = ielts.sanitizeAnswers(item.ielts, input.answers);
+      const result = ielts.grade(item.ielts, answers, {});
+      sub = { ...common, type: 'quiz', kind: 'ielts', answers, manual: {}, writingAi: {}, writingAiErrors: {}, score: result.score, max: result.maxScore, correctCount: result.correctCount, total: result.totalCount, result, snapshot: { kind: 'ielts', maxScore: item.maxScore, ielts: item.ielts } };
+      pct = result.maxScore ? Math.round((result.score / result.maxScore) * 100) : 0;
     } else {
       const answers = sanitizeAnswers(item, input.answers);
       const result = gradeParts({ maxScore: item.maxScore, parts: item.parts }, answers);
@@ -772,7 +833,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     return { exportedAt: nowIso(), items: items.filter(Boolean), submissions: subs.filter(Boolean), prompts: await prompts.list(uid).catch(() => []) };
   }
 
-  return { setKeyShare, previewKeyShare, acceptKeyShare, prompts, overview, shareIdOf, getItem, putItem, deleteItem, submit, getSubmission, listSubmissions, selfGrade, aiGrade, aiAnalyze, deleteSubmission, readVault, writeVault, resolveAi, testAi, aiProviders, saveProvider, deleteProvider, reindex, exportAll, imageRefs, createShare, resolveShare, setShareEnabled, getShared, sharedImage, submitShared, sharedHistory, sharedSubmission, joinOwnShare };
+  return { setKeyShare, previewKeyShare, acceptKeyShare, prompts, overview, shareIdOf, getItem, putItem, deleteItem, submit, getSubmission, listSubmissions, selfGrade, aiGrade, aiAnalyze, deleteSubmission, readVault, writeVault, resolveAi, testAi, aiProviders, saveProvider, deleteProvider, reindex, exportAll, imageRefs, createShare, resolveShare, setShareEnabled, getShared, sharedImage, sharedAudio, submitShared, sharedHistory, sharedSubmission, joinOwnShare };
 }
 
 module.exports = { createContent };

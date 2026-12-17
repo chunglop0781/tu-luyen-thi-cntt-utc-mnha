@@ -120,4 +120,57 @@ async function analyzeQuiz({ provider, apiKey, model, sub, studentName, template
   return result && { result, model: r.model, provider: r.provider, ...(r.fallbackFrom ? { fallbackFrom: r.fallbackFrom } : {}) };
 }
 
-module.exports = { analyzeQuiz, buildPrompt, sanitize, flatten };
+// ───────── IELTS: phân tích các câu chấm tự động (Listening / Reading). Writing đã có nhận xét riêng của AI chấm bài. ─────────
+/** id câu → { text, skill, label }; câu điền chỗ trống lấy dòng chứa ô trống (ô trống thay bằng ___). */
+function ieltsTexts(quiz) {
+  const m = new Map();
+  for (const sec of (quiz && quiz.sections) || []) for (const p of sec.parts || []) for (const g of p.groups || []) {
+    const lines = g.type === 'completion' ? (g.lines || []) : [];
+    for (const q of g.questions || []) {
+      let text = q.text || '';
+      if (g.type === 'completion') {
+        const ln = lines.find((l) => String(l.text || '').includes(`[[${q.id}]]`));
+        text = ln ? `${ln.label ? ln.label + ': ' : ''}${String(ln.text).replace(/\[\[[^\]]+\]\]/g, (t) => (t === `[[${q.id}]]` ? '_____' : '…'))}` : '';
+      }
+      m.set(q.id, { text: strip(text), skill: sec.skill, part: p.title || '', gtype: g.type, passage: p.passageTitle || '' });
+    }
+  }
+  return m;
+}
+const flattenIelts = (sub) => {
+  const tx = ieltsTexts(sub.snapshot && sub.snapshot.ielts);
+  return (((sub.result || {}).items) || []).filter((it) => !it.manual && it.no).sort((a, b) => a.no - b.no).map((it) => ({ it, info: tx.get(it.id) || {} }));
+};
+const ans = (v) => (Array.isArray(v) ? (v.length ? v.join(', ') : '(bỏ trống)') : v ? clip(v, 300) : '(bỏ trống)');
+const GT = { mcq: 'Trắc nghiệm', tfng: 'True/False/Not Given', completion: 'Điền chỗ trống', short: 'Trả lời ngắn', matching: 'Nối' };
+
+function buildIeltsText(sub) {
+  return flattenIelts(sub).map(({ it, info }) => {
+    const head = `Câu ${it.no} (${String(info.skill || '').toUpperCase()}${info.part ? ' ' + info.part : ''}${info.passage ? ' — ' + clip(info.passage, 80) : ''}; ${GT[info.gtype] || info.gtype})`;
+    if (it.correct) return `- [ĐÚNG] ${head}: ${clip(info.text, PREVIEW_LEN)}`;
+    return [`- [${it.partial ? 'ĐÚNG MỘT PHẦN' : 'SAI'}] ${head}: ${clip(info.text, 800)}`, `  Đáp án đúng: ${ans(it.correctAnswer)}`, `  SV trả lời: ${ans(it.studentAnswer)}`,
+      it.explanationHtml ? `  Giải thích có sẵn: ${clip(strip(it.explanationHtml), 800)}` : ''].filter(Boolean).join('\n');
+  }).join('\n');
+}
+function buildIeltsPrompt(sub, studentName, template) {
+  const all = flattenIelts(sub), wrong = all.filter((x) => !x.it.correct).length, pct = sub.max ? Math.round((sub.score / sub.max) * 100) : 0;
+  const vars = {
+    '{đề_trắc_nghiệm}': data('ĐỀ VÀ BÀI LÀM IELTS (Listening/Reading, câu chấm tự động)', buildIeltsText(sub)),
+    '{bài_làm}': data('BÀI LÀM', all.map(({ it }) => `Câu ${it.no}: ${it.correct ? 'ĐÚNG' : 'SAI — SV trả lời: ' + ans(it.studentAnswer)}`).join('\n')),
+    '{kết_quả}': `Điểm cả bài: ${sub.score}/${sub.max} (${pct}%). Sai ${wrong}/${all.length} câu chấm tự động.`,
+    '{max_score}': sub.max, '{student_name}': studentName || 'sinh viên',
+  };
+  const extra = 'Đây là bài thi IELTS: "topic" nên là kỹ năng/dạng bài hoặc lỗi hay gặp (vd: nghe số điện thoại, True/False/Not Given, từ đồng nghĩa, chính tả, giới hạn số từ). Chỉ phân tích các câu chấm tự động ở trên (Listening / Reading); bài Writing không thuộc phần này.';
+  return [render(template || DEFAULT_QUIZ_PROMPT, vars), extra, DEFAULT_INSTRUCTIONS, CONTRACT].join('\n\n');
+}
+async function analyzeIelts({ provider, apiKey, model, sub, studentName, template, fetchImpl = fetch, lookup }) {
+  const list = flattenIelts(sub);
+  if (!list.length) throw new HttpError(400, 'Bài này không có câu chấm tự động để phân tích', 'VALIDATION');
+  const r = await callAi({ provider, model, apiKey, prompt: buildIeltsPrompt(sub, studentName, template), json: true, fetchImpl, lookup });
+  const raw = parseJsonLoose(r.text);
+  const result = raw && typeof raw === 'object' ? sanitize(raw, Math.max(...list.map((x) => x.it.no))) : null;
+  if (!result) throw new HttpError(502, `${provider.label} trả về định dạng không đọc được, hãy thử lại hoặc chọn model khác`, 'AI_FORMAT');
+  return { result, model: r.model, provider: r.provider, ...(r.fallbackFrom ? { fallbackFrom: r.fallbackFrom } : {}) };
+}
+
+module.exports = { analyzeQuiz, analyzeIelts, buildPrompt, sanitize, flatten };

@@ -106,7 +106,23 @@ const fail = (errors) => { throw new HttpError(400, `Đề chưa hợp lệ: ${e
 
 function previewQuiz(input) { const b = buildQuiz(input || {}); if (b.errors) fail(b.errors); return { maxScore: b.maxScore, parts: b.parts }; }
 
+/** Bài IELTS: lưu như bài trắc nghiệm (type 'quiz') nhưng có kind:'ielts' + ielts:{sections…} thay cho parts. */
+function sanitizeIelts(input) {
+  const ielts = require('./ielts'), F = require('./ielts/fraction');
+  const base = common(input, 'quiz');
+  const built = ielts.build(input);
+  if (built.errors) fail(built.errors);
+  const untimed = input.timerMode === 'untimed' || input.duration === null || input.duration === 'null';
+  const d = toNum(input.duration, NaN);
+  if (!untimed && !(Number.isInteger(d) && d >= 1 && d <= 600)) throw bad('Thời gian làm bài phải là số phút nguyên từ 1 đến 600 (hoặc chọn “Không đếm giờ”).');
+  const contentHtml = sanitizeExplanationHtml(clampStr(input.contentHtml, 20000), { maxLength: 20000 });
+  const ids = new Set(); for (const m of JSON.stringify(built.quiz).matchAll(/"(\d{1,3}\.[a-f0-9]{16,32})"/g)) ids.add(m[1]);   // ảnh + khung audio mã hoá → xoá kèm khi xoá bài
+  return { ...base, kind: 'ielts', promptId: input.promptId || null, contentHtml, duration: untimed ? null : d, shuffle: false,
+    maxScore: round4(F.num(F.parse(built.quiz.maxScore))), ielts: built.quiz, counts: built.counts, images: [...ids] };
+}
+
 function sanitizeQuiz(input) {
+  if (input && input.kind === 'ielts') return sanitizeIelts(input);
   const base = common(input, 'quiz');
   const built = buildQuiz(input);
   if (built.errors) fail(built.errors);

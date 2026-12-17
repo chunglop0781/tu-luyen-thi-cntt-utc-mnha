@@ -20,6 +20,7 @@ const icon = (name, cls = 'pl-i') => {
 };
 const noAccent = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 const TYPE_NAME = { essay: 'Tự luận', quiz: 'Trắc nghiệm', flashcard: 'Flashcard' };
+const typeName = (i) => (i.type === 'quiz' && i.kind === 'ielts' ? 'IELTS' : TYPE_NAME[i.type] || i.type);
 
 export async function homePage() {
   const ov = await get('/api/overview');
@@ -56,15 +57,16 @@ export async function homePage() {
       : [h('h2', null, 'Chưa có bài nào'), h('p', null, 'Hãy tạo bài đầu tiên ở các nút phía trên.')]);
 
   const card = (i) => {
-    const edit = `#/${i.type}/${i.id}/edit`;
+    const ielts = i.type === 'quiz' && i.kind === 'ielts';
+    const edit = ielts ? `#/ielts/${i.id}/edit` : `#/${i.type}/${i.id}/edit`;
     return h('div', { class: 'pl-card' },
       h('div', { class: 'pl-head' },
         h('div', { class: `pl-ico ${i.type}` }, icon(i.type)),
         h('div', { class: 'pl-meta' },
           h('h2', { class: 'pl-title', title: i.title }, i.title),
           h('p', { class: 'pl-sub' }, i.subject || 'Chưa có môn'),
-          h('div', { class: 'pl-tags' }, h('span', { class: `badge ${i.type}` }, TYPE_NAME[i.type] || i.type),
-            h('span', { class: 'pl-size' }, i.type === 'quiz' ? `${i.size} câu` : i.type === 'flashcard' ? `${i.size} thẻ` : `Thang ${i.size}`, ` · đã làm ${i.attempts}`)))),
+          h('div', { class: 'pl-tags' }, h('span', { class: `badge ${i.type}${ielts ? ' ielts' : ''}` }, typeName(i)),
+            h('span', { class: 'pl-size' }, i.type === 'quiz' ? `${i.size} ${ielts ? 'mục' : 'câu'}` : i.type === 'flashcard' ? `${i.size} thẻ` : `Thang ${i.size}`, ` · đã làm ${i.attempts}`)))),
       i.bestPct != null ? h('div', { class: `pl-score ${pctClass(i.bestPct)}` }, h('span', { class: 'pl-score-l' }, 'Điểm tốt nhất'), h('span', { class: 'pl-score-v' }, i.bestPct + '%')) : null,
       i.shareId ? h('p', { class: 'pl-share' }, '🔗 Đang chia sẻ · ', h('a', { href: `#/s/${i.shareId}/history` }, 'lịch sử của mọi người')) : null,
       h('a', { class: 'pl-go', href: `#/${i.type}/${i.id}` }, icon('play', 'pl-i sm'), i.attempts ? (i.type === 'flashcard' ? 'Học lại' : 'Làm lại') : (i.type === 'flashcard' ? 'Học' : 'Làm bài')),
@@ -96,7 +98,7 @@ export async function homePage() {
   return h('div', { class: 'pl-page' },
     h('div', { class: 'pl-top' },
       h('div', null, h('h1', null, 'Luyện tập'), h('p', null, 'Chọn 1 bài để làm và nộp. Bài của bạn, tự luận · trắc nghiệm · flashcard.')),
-      h('div', { class: 'row' }, h('a', { class: 'btn primary', href: '#/essay/new' }, '＋ Tự luận'), h('a', { class: 'btn primary', href: '#/quiz/new' }, '＋ Trắc nghiệm'), h('a', { class: 'btn primary', href: '#/flashcard/new' }, '＋ Flashcard'))),
+      h('div', { class: 'row' }, h('a', { class: 'btn primary', href: '#/essay/new' }, '＋ Tự luận'), h('a', { class: 'btn primary', href: '#/quiz/new' }, '＋ Trắc nghiệm'), h('a', { class: 'btn primary', href: '#/ielts/new' }, '＋ IELTS'), h('a', { class: 'btn primary', href: '#/flashcard/new' }, '＋ Flashcard'))),
     h('div', { class: 'stats' },
       stat(s.essays, 'Bài tự luận'), stat(s.quizzes, 'Bài trắc nghiệm'), stat(s.flashcards || 0, 'Bộ flashcard'), stat(s.submissions, 'Lượt nộp'), stat(s.avgQuizPct == null ? '—' : s.avgQuizPct + '%', 'TB trắc nghiệm')),
     bar, list,

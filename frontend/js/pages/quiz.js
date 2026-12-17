@@ -4,6 +4,7 @@ import { promptPicker } from './prompts.js';
 import { historyBtnHtml, historyTarget } from '../historyBtn.js';
 import { mountQuizEditor } from '../../legacy/quizEditor.js';
 import { mountQuizTake } from '../../legacy/quizTake.js';
+import { ieltsEditorPage, ieltsPracticePage } from './ielts.js';
 
 /* Trang tạo / làm trắc nghiệm 3 phần — chuyển nguyên từ bản cũ luyen-thi-cntt-utc-mnha:
    views/admin/quiz-form.pug + public/js/quizEditor.js + css/quiz-form.css (tạo)
@@ -125,6 +126,7 @@ export async function quizEditorPage(ctx, id) {
   const isNew = !id; id = id || newId();
   const [{ config: cfg }, ov, itemR, subsR] = await Promise.all([get('/api/quizzes/config'), get('/api/overview').catch(() => ({ subjects: [] })), isNew ? null : get(`/api/quizzes/${id}`), isNew ? null : get(`/api/submissions?itemId=${id}`).catch(() => ({ submissions: [] }))]);
   const item = itemR ? itemR.item : null;
+  if (item && item.kind === 'ielts') return ieltsEditorPage(ctx, id);
   const picker = await promptPicker('quiz', item && item.promptId);
   const root = h('div'); root.innerHTML = editorHtml({ mode: isNew ? 'create' : 'edit', item, cfg, subjects: ov.subjects || [], submissionCount: subsR ? subsR.submissions.length : 0 });
   root.prepend(h('div', { class: 'card' }, picker.el));      // chọn prompt phân tích AI (nằm ngoài form của trình soạn; id gắn lúc lưu)
@@ -502,6 +504,8 @@ function takeHtml(item, view, cfg) {
 export async function quizPracticePage(ctx, id, opts = {}) {
   const shared = opts.shareId || null;
   if (shared) imageCtx.share = shared;
+  if (opts.item && opts.item.kind === 'ielts') return ieltsPracticePage(ctx, id, { ...opts, shareId: shared });
+  if (!opts.item && !shared) { const first = await get(`/api/quizzes/${id}`); if (first.item.kind === 'ielts') return ieltsPracticePage(ctx, id, { item: first.item }); opts = { ...opts, item: first.item }; }
   const [{ item }, sess] = await Promise.all([opts.item ? { item: opts.item } : get(`/api/quizzes/${id}`), Promise.resolve(JSON.parse(localStorage.getItem('utc.auth.v2') || '{}'))]);
   const key = `utc.quizorder.${id}.${item.updatedAt}`;
   const view = toStudentView(item);

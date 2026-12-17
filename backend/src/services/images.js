@@ -18,6 +18,7 @@ const OVERHEAD = 1024;
 const DIRECT_MIMES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 const TICKET_TTL_MS = 55 * 60 * 1000;
 const FIXED = 4 + 12 + 16;       // magic + iv + tag
+const MAX_FRAME_BYTES = 3 * 1024 * 1024;   // 1 khung audio
 
 function detectMime(b) {
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
@@ -105,13 +106,15 @@ function createImages({ cfg, gh, store, app = null, ensureWebhook = async () => 
   const directEnabled = () => !!(app && app.isConfigured());
 
   /** Cấp: khoá riêng của người dùng, đường dẫn + repo đích, token tạm (1 giờ, 1 repo, Contents). Không nhận bytes ảnh. */
-  async function directInit(uid, { size, mime } = {}) {
+  async function directInit(uid, { size, mime, kind } = {}) {
     if (!directEnabled()) throw new HttpError(503, 'Chưa bật up ảnh thẳng (cần GitHub App) — dùng cách up qua máy chủ.', 'DIRECT_OFF');
-    const m = String(mime || '').toLowerCase();
-    if (!DIRECT_MIMES.has(m)) throw new HttpError(415, 'Chỉ nhận ảnh JPEG, PNG, GIF, WebP', 'BAD_TYPE');
+    const audio = kind === 'audio';                       // khung audio: plain = [0][bytes], không có mime
+    const m = audio ? '' : String(mime || '').toLowerCase();
+    if (!audio && !DIRECT_MIMES.has(m)) throw new HttpError(415, 'Chỉ nhận ảnh JPEG, PNG, GIF, WebP', 'BAD_TYPE');
+    const label = audio ? 'Khung audio' : 'Ảnh', max = audio ? MAX_FRAME_BYTES : cfg.maxDirectImageBytes;
     const n = Number(size);
-    if (!Number.isInteger(n) || n <= 0) throw new HttpError(400, 'Ảnh rỗng hoặc kích thước không hợp lệ', 'VALIDATION');
-    if (n > cfg.maxDirectImageBytes) throw new HttpError(413, `Ảnh tối đa ${Math.round(cfg.maxDirectImageBytes / 1048576)}MB`, 'TOO_LARGE');
+    if (!Number.isInteger(n) || n <= 0) throw new HttpError(400, `${label} rỗng hoặc kích thước không hợp lệ`, 'VALIDATION');
+    if (n > max) throw new HttpError(413, `${label} tối đa ${Math.round(max / 1048576)}MB`, 'TOO_LARGE');
     const len = FIXED + 1 + m.length + n;                 // độ dài bản mã CHÍNH XÁC → direct-done kiểm lại
     const index = await pickRepo(len);
     const repo = repoName(index), rid = randomId(12), path = pathOf(rid);
@@ -141,10 +144,35 @@ function createImages({ cfg, gh, store, app = null, ensureWebhook = async () => 
     let plain;
     try { plain = decrypt(userKey(uid), f.buffer, uid, MAGIC_USER); } catch { return bad('không giải mã được'); }
     const n = plain[0], mime = plain.subarray(1, 1 + n).toString(), img = plain.subarray(1 + n);
-    if (mime !== t.m || detectMime(img) !== mime) return bad('không phải ảnh ' + t.m);
-    if (img.length > cfg.maxDirectImageBytes) return bad('quá lớn');
+    if (t.m === '') {                                    // khung audio (kích thước đã khớp phiếu ở trên)
+      if (n !== 0) return bad('không phải khung audio');
+    } else {
+      if (mime !== t.m || detectMime(img) !== mime) return bad('không phải ảnh ' + t.m);
+      if (img.length > cfg.maxDirectImageBytes) return bad('quá lớn');
+    }
     await bumpPool(t.i, f.buffer.length);
     return { id: `${t.i}.${t.r}`, mime, bytes: img.length };
+  }
+
+  /** Khung audio IELTS (≤ ~2MB): mã hoá bằng khoá riêng của tài khoản, cùng kho/hạn mức/xoá như ảnh. plain = [0][bytes]. */
+  async function uploadBlob(uid, buf) {
+    if (!buf.length) throw new HttpError(400, 'Khung audio rỗng', 'VALIDATION');
+    if (buf.length > MAX_FRAME_BYTES) throw new HttpError(413, 'Khung audio tối đa 3MB', 'TOO_LARGE');
+    const blob = encrypt(userKey(uid), Buffer.concat([Buffer.from([0]), buf]), uid, MAGIC_USER);
+    const index = await pickRepo(blob.length);
+    const rid = randomId(12), path = pathOf(rid);
+    try { await gh.putFile(repoName(index), path, blob, { message: `aud ${rid}` }); }
+    catch (e) { ensured.delete(repoName(index)); await ensureRepo(repoName(index)); await gh.putFile(repoName(index), path, blob, { message: `aud ${rid}` }); }
+    await bumpPool(index, blob.length);
+    return { id: `${index}.${rid}`, bytes: buf.length };
+  }
+  async function downloadBlob(uid, id) {
+    const { repo, path } = locate(id);
+    const f = await gh.getFile(repo, path);
+    if (!f) throw new HttpError(404, 'Không có audio', 'NOT_FOUND');
+    let plain; try { plain = open2(uid, f.buffer); } catch { throw new HttpError(404, 'Không có audio', 'NOT_FOUND'); }
+    if (plain[0] !== 0) throw new HttpError(404, 'Không có audio', 'NOT_FOUND');
+    return plain.subarray(1);
   }
 
   function locate(id) {
@@ -179,7 +207,7 @@ function createImages({ cfg, gh, store, app = null, ensureWebhook = async () => 
     return true;
   }
 
-  return { upload, download, remove, noteSize, repoName, detectMime, directInit, directDone, directEnabled };
+  return { upload, uploadBlob, downloadBlob, download, remove, noteSize, repoName, detectMime, directInit, directDone, directEnabled };
 }
 
 module.exports = { createImages, detectMime };

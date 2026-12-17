@@ -154,10 +154,11 @@ const te = new TextEncoder();
 const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const blobToBase64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(softFail('Không đọc được ảnh')); r.readAsDataURL(blob); });
 
-async function encryptImage(blob, keyB64, uid) {
+/** Mã hoá AES-256-GCM. plain = [độ dài mime][mime][bytes]; khung audio dùng mime rỗng. */
+async function encryptBlob(blob, mimeType, keyB64, uid) {
   if (!(window.crypto && crypto.subtle)) throw softFail('Trình duyệt không hỗ trợ Web Crypto');
   const key = await crypto.subtle.importKey('raw', b64ToBytes(keyB64), 'AES-GCM', false, ['encrypt']);
-  const mime = te.encode(blob.type), img = new Uint8Array(await blob.arrayBuffer());
+  const mime = te.encode(mimeType), img = new Uint8Array(await blob.arrayBuffer());
   const plain = new Uint8Array(1 + mime.length + img.length); plain[0] = mime.length; plain.set(mime, 1); plain.set(img, 1 + mime.length);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: te.encode(uid), tagLength: 128 }, key, plain));   // ciphertext ‖ tag(16)
@@ -179,9 +180,10 @@ async function putToGithub(gh, path, bytes) {
   if (!res.ok) { const j = await res.json().catch(() => null); throw softFail(`GitHub từ chối (HTTP ${res.status}${j && j.message ? ': ' + j.message : ''})`); }
 }
 
-async function uploadDirect(blob) {
-  const init = await api('POST', '/api/images/direct-init', { body: { size: blob.size, mime: blob.type }, timeout: 30000 });
-  const bytes = await encryptImage(blob, init.key, init.uid);
+/** Luồng up thẳng dùng chung: xin khoá + token → mã hoá → PUT GitHub → xác nhận. */
+async function uploadDirect(blob, mimeType, initBody) {
+  const init = await api('POST', '/api/images/direct-init', { body: { size: blob.size, ...initBody }, timeout: 30000 });
+  const bytes = await encryptBlob(blob, mimeType, init.key, init.uid);
   await putToGithub(init.gh, init.path, bytes);
   const done = await api('POST', '/api/images/direct-done', { body: { ticket: init.ticket }, timeout: 40000 });
   return done.image;
@@ -205,7 +207,7 @@ export async function uploadImage(file) {
   }
   if (blob.size > 4 * 1024 * 1024) throw new ApiError(413, 'Ảnh vẫn quá lớn sau khi nén (tối đa 4MB)', 'TOO_LARGE');
   if (!directOff) {
-    try { return await uploadDirect(blob); }
+    try { return await uploadDirect(blob, blob.type, { mime: blob.type }); }
     catch (e) {
       if (isFinal(e)) throw e;
       if (e && e.code === 'DIRECT_OFF') directOff = true;
@@ -215,6 +217,20 @@ export async function uploadImage(file) {
   const buf = await blob.arrayBuffer();
   const j = await api('POST', '/api/images', { body: buf, raw: true, headers: { 'Content-Type': blob.type, 'X-Image-Name': encodeURIComponent(file.name || 'image').slice(0, 80) }, retry: true, timeout: 60000 });
   return j.image;
+}
+
+/** 1 khung audio (≤ 2MB): up thẳng như ảnh; không được thì gửi qua backend. Trả { id }. */
+export async function uploadAudioFrame(blob) {
+  if (!directOff) {
+    try { return await uploadDirect(blob, '', { kind: 'audio' }); }
+    catch (e) {
+      if (isFinal(e) && e.status !== 415) throw e;   // 415 = backend bản cũ chưa nhận khung audio
+      if (e && e.code === 'DIRECT_OFF') directOff = true;
+      else if (window.console) console.warn('[audio] không up thẳng được → up qua máy chủ:', e && e.message);
+    }
+  }
+  const j = await api('POST', '/api/ielts-audio', { body: await blob.arrayBuffer(), raw: true, headers: { 'Content-Type': 'application/octet-stream' }, retry: true, timeout: 90000 });
+  return j.frame;
 }
 
 export const newId = () => { const a = new Uint8Array(6); crypto.getRandomValues(a); return `${Date.now()}_${[...a].map((b) => b.toString(16).padStart(2, '0')).join('')}`; };   // <timestamp>_<hex ngẫu nhiên>

@@ -223,10 +223,19 @@ function createApp({ env = process.env, fetchImpl, aiFetch, mailer: mailerImpl, 
     const a = authed(ctx); const u = await auth.me(a);
     return { ok: true, submission: await content.submitShared(a.sub, u.displayName || u.username, ctx.params.sid, ctx.params.id, ctx.body) };
   });
+  router.get('/api/shares/:sid/ielts-audio/:id', async (ctx) => ({ binary: await content.sharedAudio(authed(ctx).sub, ctx.params.sid, ctx.params.id), mime: 'application/octet-stream' }));
   router.get('/api/shares/:sid/images/:id', async (ctx) => {
     const r = await content.sharedImage(authed(ctx).sub, ctx.params.sid, ctx.params.id);
     return { binary: r.data, mime: r.mime };
   });
+
+  // ── Audio IELTS: từng khung ≤ 2MB, mã hoá bằng khoá riêng của tài khoản (như ảnh). Trình duyệt tải về từng khung → ghép → phát ──
+  router.post('/api/ielts-audio', async (ctx) => {
+    const a = authed(ctx); if (!allow('aud:' + a.sub, 300, 3600e3)) throw new HttpError(429, 'Tải audio quá nhiều', 'RATE');
+    const r = await images.uploadBlob(a.sub, ctx.raw);
+    return { ok: true, frame: r };
+  }, { rawLimit: 3 * 1024 * 1024, status: 201 });
+  router.get('/api/ielts-audio/:id', async (ctx) => ({ binary: await images.downloadBlob(authed(ctx).sub, ctx.params.id), mime: 'application/octet-stream' }));
 
   // ── Ảnh (body nhị phân, không JSON) ──
   router.post('/api/images', async (ctx) => {
@@ -236,7 +245,8 @@ function createApp({ env = process.env, fetchImpl, aiFetch, mailer: mailerImpl, 
   }, { rawLimit: cfg.maxImageBytes, status: 201 });
   // Up thẳng: backend chỉ cấp khoá riêng + token tạm (JSON nhỏ), KHÔNG nhận bytes ảnh. Lỗi 503 → trình duyệt tự dùng POST /api/images ở trên.
   router.post('/api/images/direct-init', async (ctx) => {
-    const a = authed(ctx); if (!allow('imgd:' + a.sub, 60, 3600e3)) throw new HttpError(429, 'Tải ảnh quá nhiều', 'RATE');
+    const a = authed(ctx), audio = ctx.body.kind === 'audio';   // audio nhiều khung → hạn mức riêng, chung với POST /api/ielts-audio
+    if (!allow((audio ? 'aud:' : 'imgd:') + a.sub, audio ? 300 : 60, 3600e3)) throw new HttpError(429, audio ? 'Tải audio quá nhiều' : 'Tải ảnh quá nhiều', 'RATE');
     return { ok: true, ...(await images.directInit(a.sub, ctx.body)) };
   });
   router.post('/api/images/direct-done', async (ctx) => ({ ok: true, image: await images.directDone(authed(ctx).sub, ctx.body.ticket) }), { status: 201 });

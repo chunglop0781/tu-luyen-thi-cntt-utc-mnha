@@ -824,6 +824,18 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     r = await done(i); assert.equal(r.status, 422); assert.equal(gh.file(i.gh.repo, i.path), null);
     i = await mk(); r = await done(i); assert.equal(r.status, 400); assert.equal(r.json.code, 'NOT_ON_GITHUB');                      // chưa up gì
   });
+  await t('khung audio up thẳng: trình duyệt mã hoá → direct-done → tải lại đúng byte; khung sai bị xoá', async () => {
+    const data = crypto.randomBytes(5000);   // kho ảnh giả có hạn mức nhỏ
+    const mk = async () => (await dInit(A.accessToken, { kind: 'audio', size: data.length })).json;
+    const done = (i) => call('POST', '/api/images/direct-done', { token: A.accessToken, body: { ticket: i.ticket } });
+    let i = await mk(); await ghPut(i, browserEncrypt(i.key, i.uid, '', data));
+    let r = await done(i); assert.equal(r.status, 201, JSON.stringify(r.json)); assert.equal(r.json.image.bytes, data.length);
+    const g = await call('GET', `/api/ielts-audio/${r.json.image.id}`, { token: A.accessToken }); assert.ok(g.buf.equals(data));
+    assert.equal((await call('GET', `/api/ielts-audio/${r.json.image.id}`, { token: B.accessToken })).status, 404);
+    i = await mk(); await ghPut(i, browserEncrypt(crypto.randomBytes(32).toString('base64'), i.uid, '', data));
+    r = await done(i); assert.equal(r.status, 422); assert.equal(gh.file(i.gh.repo, i.path), null);
+    assert.equal((await dInit(A.accessToken, { kind: 'audio', size: 3 * 1024 * 1024 + 1 })).status, 413);
+  });
   await t('direct-init từ chối: sai loại 415, quá lớn 413, kích thước sai 400', async () => {
     assert.equal((await dInit(A.accessToken, { size: 100, mime: 'application/pdf' })).status, 415);
     assert.equal((await dInit(A.accessToken, { size: 11 * 1024 * 1024, mime: 'image/png' })).status, 413);
@@ -1122,6 +1134,78 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     const { config, problems } = require('../src/config');
     assert.ok(problems(config({ ...env, ENCRYPTION_KEY: env.JWT_SECRET })).some((x) => /trùng/.test(x)));
     assert.ok(!problems(config(env)).some((x) => /trùng/.test(x)));
+  });
+
+  await t('IELTS: audio mã hoá theo khung, lưu đề, làm bài, AI chấm Writing (phân số), Speaking bảo trì, không chia sẻ, xoá bài xoá audio', async () => {
+    const fs = require('fs'), path = require('path');
+    const U = await reg('ieltsowner'); const T = U.accessToken;     // tài khoản riêng: hạn mức AI/giờ của A đã dùng hết ở các ca trước
+    assert.equal((await call('PUT', '/api/me/vault', { token: T, body: { geminiKey: 'AIza-ielts-key-1' } })).status, 200);
+    // audio: 2 khung (raw) → tải lại đúng từng byte; người khác không tải được
+    const f1 = crypto.randomBytes(5000), f2 = crypto.randomBytes(777);
+    const up = async (b, tok = T) => call('POST', '/api/ielts-audio', { token: tok, raw: b, headers: { 'Content-Type': 'application/octet-stream' } });
+    const u1 = await up(f1), u2 = await up(f2); assert.equal(u1.status, 201, JSON.stringify(u1.json)); assert.equal(u2.status, 201);
+    assert.equal((await call('GET', `/api/ielts-audio/${u1.json.frame.id}`, { token: T })).buf.compare(f1), 0);
+    assert.equal((await call('GET', `/api/ielts-audio/${u2.json.frame.id}`, { token: T })).buf.compare(f2), 0);
+    assert.equal((await call('GET', `/api/ielts-audio/${u1.json.frame.id}`, { token: B.accessToken })).status, 404);
+    assert.equal((await up(Buffer.alloc(0))).status, 400); assert.equal((await call('POST', '/api/ielts-audio', { raw: f1 })).status, 401);
+    // đề mẫu (điền đáp án Listening) + audio
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, '../../frontend/data/ielts-de-cuong-1.json'), 'utf8'));
+    const L = raw.sections[0];
+    L.parts[0].groups[0].questions.forEach((q, i) => { q.correct = [['A', 'B', 'C', 'B', 'A'][i]]; });
+    L.parts[3].groups[0].questions.forEach((q, i) => { q.correct = [['A', 'B', 'C', 'C', 'B'][i]]; });
+    const fill = (lines, a) => { let k = 0; lines.forEach((l) => { l.text = l.text.replace('{{}}', () => '{{' + a[k++] + '}}'); }); };
+    fill(L.parts[1].groups[0].lines, ['Friday', '7.30', 'Brown', '07712 345678', 'nuts']);
+    fill(L.parts[2].groups[0].lines, ['spring', 'newspaper', '15', 'robot', '9.30']);
+    L.parts[0].audio = { enc: true, frames: [u1.json.frame.id, u2.json.frame.id], mime: 'audio/mpeg', bytes: 5777, name: 'p1.mp3' };
+    const ibody = { kind: 'ielts', title: 'PRE-IELTS', subject: 'IELTS', maxScore: '10', duration: 60, sections: raw.sections };
+    const bad = await call('PUT', `/api/quizzes/${rid()}`, { token: T, body: { ...ibody, sections: JSON.parse(fs.readFileSync(path.join(__dirname, '../../frontend/data/ielts-de-cuong-1.json'), 'utf8')).sections } });
+    assert.equal(bad.status, 400); assert.ok(bad.json.errors.length > 5);      // Listening chưa có đáp án → báo lỗi, không lưu
+    const iid = rid();
+    const r = await call('PUT', `/api/quizzes/${iid}`, { token: T, body: ibody }); assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.item.kind, 'ielts'); assert.equal(r.json.item.counts.total, 49);
+    assert.ok(r.json.item.images.includes(u1.json.frame.id) && r.json.item.images.includes(u2.json.frame.id));
+    const g = (await call('GET', `/api/quizzes/${iid}`, { token: T })).json.item;
+    assert.ok(!JSON.stringify(g.view).includes('"correct"') && !JSON.stringify(g.view).includes('"answers"'), 'view không lộ đáp án');
+    assert.ok(g.view.sections.find((x) => x.skill === 'speaking').maintenance === true);
+    assert.ok(g.editable.sections[0].parts[0].audio.frames.length === 2);
+    const ov = (await call('GET', '/api/overview', { token: T })).json; const row = ov.items.find((x) => x.id === iid); assert.equal(row.kind, 'ielts'); assert.equal(row.size, 49);
+    // làm bài: 3 câu Reading đúng + Writing
+    const answers = { };
+    const rd = g.view.sections[1].parts[0].groups[0].questions; answers[rd[0].id] = 'portion size'; answers[rd[1].id] = 'half'; answers[rd[2].id] = 'vegetarian diet';
+    const wq = g.view.sections[2].parts[0].groups[0].questions[0]; answers[wq.id] = 'I like my jacket. '.repeat(30);
+    const sid = rid();
+    const sb = await call('PUT', `/api/submissions/${sid}`, { token: T, body: { itemType: 'quiz', itemId: iid, answers, durationSec: 30 } }); assert.equal(sb.status, 200, JSON.stringify(sb.json));
+    const s0 = sb.json.submission; assert.equal(s0.kind, 'ielts'); assert.equal(s0.result.manualPending, 1); assert.ok(!s0.result.sections.some((x) => x.skill === 'speaking'));
+    const reading = s0.result.sections.find((x) => x.skill === 'reading'); assert.equal(reading.correct, 3);
+    aiReply = { score: 7, feedback: 'ổn', strengths: ['a'], weaknesses: ['b'] };
+    // AI chấm Writing (aiReply.score = 7 trên thang 10 → 7/10 điểm của đề viết = "7"; Writing max 10 → kỹ năng 7)
+    const ai = await call('POST', `/api/submissions/${sid}/ai-grade`, { token: T, body: {} }); assert.equal(ai.status, 200, JSON.stringify(ai.json));
+    const s1 = ai.json.submission; assert.equal(s1.manual[wq.id], '7'); assert.equal(s1.writingAi[wq.id].score, 7); assert.equal(s1.result.manualPending, 0);
+    const wr = s1.result.sections.find((x) => x.skill === 'writing'); assert.equal(wr.score, '7');
+    assert.ok(s1.score > s0.score);
+    // phân tích AI (câu chấm tự động Listening/Reading)
+    const prevReply = aiReply;
+    aiReply = { summary: 'Hay sai số', weakTopics: [{ topic: 'Nghe số', wrongCount: 2, questions: [1, 2, 9999], advice: 'Luyện nghe số' }], mistakes: [{ q: 1, why: 'nhầm', correctReasoning: 'đúng là A', tip: 'nhớ' }, { q: 9999, why: 'rác' }], studyPlan: ['Nghe mỗi ngày'] };
+    const an = await call('POST', `/api/submissions/${sid}/ai-analyze`, { token: T, body: {} }); assert.equal(an.status, 200, JSON.stringify(an.json));
+    const ent = an.json.submission.aiAnalyses[0]; assert.equal(ent.result.mistakes.length, 1); assert.deepEqual(ent.result.weakTopics[0].questions, [1, 2]);
+    const sentPrompt = aiCalls[aiCalls.length - 1]; assert.ok(/Câu 1 \(LISTENING/.test(JSON.stringify(sentPrompt)) || /Câu 1/.test(JSON.stringify(sentPrompt)));
+    aiReply = prevReply;
+    // chia sẻ: người khác làm bài, không thấy đáp án, nghe được audio, điểm vào biểu đồ chung
+    const sh = await call('POST', '/api/shares', { token: T, body: { type: 'quiz', itemId: iid } }); assert.equal(sh.status, 200, JSON.stringify(sh.json));
+    const sid2 = sh.json.shareId;
+    const gs = await call('GET', `/api/shares/${sid2}`, { token: B.accessToken }); assert.equal(gs.status, 200, JSON.stringify(gs.json));
+    assert.equal(gs.json.item.kind, 'ielts'); assert.ok(!JSON.stringify(gs.json.item).includes('"correct"') && !JSON.stringify(gs.json.item).includes('"answers"'), 'đề chia sẻ không lộ đáp án');
+    assert.equal((await call('GET', `/api/shares/${sid2}/ielts-audio/${u1.json.frame.id}`, { token: B.accessToken })).buf.compare(f1), 0);
+    assert.equal((await call('GET', `/api/shares/${sid2}/ielts-audio/0.${'a'.repeat(16)}`, { token: B.accessToken })).status, 404);
+    const bsid = rid();
+    const bs = await call('PUT', `/api/shares/${sid2}/submissions/${bsid}`, { token: B.accessToken, body: { answers: { [rd[0].id]: 'portion size', [wq.id]: 'My jacket is nice. '.repeat(10) } } });
+    assert.equal(bs.status, 200, JSON.stringify(bs.json)); assert.equal(bs.json.submission.kind, 'ielts'); assert.equal(bs.json.submission.result.manualPending, 1);
+    const hist = await call('GET', `/api/shares/${sid2}/history`, { token: T }); assert.ok(JSON.stringify(hist.json).includes(bsid));
+    const own = await call('GET', `/api/shares/${sid2}/submissions/${bsid}`, { token: T }); assert.equal(own.status, 200); assert.equal(own.json.submission.kind, 'ielts');
+    // xoá bài → xoá luôn khung audio
+    assert.equal((await call('DELETE', `/api/quizzes/${iid}`, { token: T })).status, 200);
+    await new Promise((ok) => setTimeout(ok, 300));
+    assert.equal((await call('GET', `/api/ielts-audio/${u1.json.frame.id}`, { token: T })).status, 404);
   });
 
   srv.close();

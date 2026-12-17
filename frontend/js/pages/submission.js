@@ -3,6 +3,7 @@ import { h, action, toast, rich, fmtDate, fmtDur, pctClass, confirmBox, safeHtml
 import { aiTitle, pickerAttrs, enhancePickers, modelSelect } from '../aiName.js';
 import { essayDetail } from './submissionDetail.js';
 import { renderQuizResult } from './quizResult.js';
+import { ieltsView } from './ielts.js';
 
 export async function submissionPage(ctx, id) {
   let { submission: s } = await get(`/api/submissions/${id}`);
@@ -27,7 +28,7 @@ export async function submissionPage(ctx, id) {
       root.replaceChildren(h('div', { class: 'sd-page' },
         ...essayDetail(s, { backHref: sid ? `#/s/${sid}/history` : '#/history', backText: 'Quay lại danh sách' }),
         h('div', { class: 'sd-extra stack' }, ...essayExtras(s, set, aiInfo)), actions()));
-    } else root.replaceChildren(s.type === 'quiz' ? quizView(s, set, aiInfo) : flashcardView(s), actions());
+    } else root.replaceChildren(s.kind === 'ielts' ? ieltsView(s, set, aiInfo, { analysis: ieltsAnalysis(s, set, aiInfo) }) : s.type === 'quiz' ? quizView(s, set, aiInfo) : flashcardView(s), actions());
   };
   draw();
   return root;
@@ -40,7 +41,7 @@ export async function sharedSubmissionPage(ctx, sid, id) {
   const back = `#/s/${sid}/history`;
   if (s.type === 'essay') return h('div', { class: 'sd-page' }, ...essayDetail(s, { student, backHref: back, backText: 'Quay lại danh sách' }));
   const head = h('div', { class: 'row between' }, h('a', { href: back }, '← Quay lại danh sách'), h('span', { class: 'muted' }, `👤 ${student || '(không rõ tên)'} · chỉ đọc`));
-  return h('div', { class: 'stack' }, head, s.type === 'quiz' ? quizView(s, () => {}, null, { readOnly: true }) : flashcardView(s));
+  return h('div', { class: 'stack' }, head, s.kind === 'ielts' ? ieltsView(s, () => {}, null, { readOnly: true }) : s.type === 'quiz' ? quizView(s, () => {}, null, { readOnly: true }) : flashcardView(s));
 }
 
 function flashcardView(s) {
@@ -140,6 +141,14 @@ function analysisCard(a, info, result) {
       ...r.mistakes.map((m) => h('div', { class: 'ai-mistake' }, chips([m.q], result), ` — ${m.why || ''}`,
         m.correctReasoning ? h('div', { class: 'ai-right' }, h('b', null, 'Đúng:'), ` ${m.correctReasoning}`) : null, m.tip ? h('div', { class: 'ai-tip' }, `💡 ${m.tip}`) : null))] : null,
     (r.studyPlan || []).length ? [h('div', { class: 'ai-sec' }, '🗺 Kế hoạch học'), h('ol', { class: 'ai-plan' }, ...r.studyPlan.map((x) => h('li', null, x)))] : null);
+}
+
+/** IELTS: khối phân tích AI (câu chấm tự động) — dùng lại giao diện của trắc nghiệm. */
+function ieltsAnalysis(s, set, aiInfo) {
+  const auto = ((s.result && s.result.items) || []).some((it) => !it.manual);
+  if (!auto) return [];
+  const ana = (s.aiAnalyses || []).slice().reverse();
+  return [h('div', { class: 'qr-ai-wrap' }, aiAnalyzePanel(s, set, aiInfo)), ana.length ? h('div', { class: 'qr-card' }, h('div', { class: 'qr-title' }, '🤖 Phân tích AI'), ...ana.map((a) => analysisCard(a, aiInfo, null))) : null];
 }
 
 const MAX_ANALYSES = 5;

@@ -5,6 +5,7 @@ import { loginPage } from './pages/auth.js';
 import { homePage, historyPage } from './pages/home.js';
 import { essayEditor } from './pages/editors.js';
 import { essayPractice } from './pages/practice.js';
+import { ieltsEditorPage, ieltsPracticePage } from './pages/ielts.js';
 import { quizEditorPage, quizPracticePage, quizShufflePage, quizShuffleSubjectPage } from './pages/quiz.js';
 import { submissionPage, sharedSubmissionPage } from './pages/submission.js';
 import { settingsPage, aiSettingsPage } from './pages/settings.js';
@@ -34,6 +35,9 @@ const routes = [
   [/^\/essay\/([a-f0-9_]+)$/, (c, m) => essayPractice(c, m[1])],
   [/^\/quiz-shuffle$/, quizShufflePage],
   [/^\/quiz-shuffle\/(.+)$/, (c, m) => quizShuffleSubjectPage(c, m[1])],
+  [/^\/ielts\/new$/, (c) => ieltsEditorPage(c, null)],
+  [/^\/ielts\/([a-f0-9_]+)\/edit$/, (c, m) => ieltsEditorPage(c, m[1])],
+  [/^\/ielts\/([a-f0-9_]+)$/, (c, m) => ieltsPracticePage(c, m[1])],
   [/^\/quiz\/new$/, (c) => quizEditorPage(c, null)],
   [/^\/quiz\/([a-f0-9_]+)\/edit$/, (c, m) => quizEditorPage(c, m[1])],
   [/^\/quiz\/([a-f0-9_]+)$/, (c, m) => quizPracticePage(c, m[1])],
