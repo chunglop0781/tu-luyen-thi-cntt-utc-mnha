@@ -1,5 +1,6 @@
 import { get, put, post, uploadImage, newId, imageUrl, imageCtx } from '../api.js';
 import { h, toast } from '../ui.js';
+import { aiTitle, pickerAttrs, enhancePickers, modelSelect } from '../aiName.js';
 import { promptPicker } from './prompts.js';
 import { mountIeltsEditor } from '../../legacy/ieltsEditor.js';
 import { mountIeltsTake } from '../../legacy/ieltsTake.js';
@@ -119,9 +120,12 @@ function takeHtml(item, view) {
       <button type="button" id="ieStartBtn" class="btn-submit" style="max-width:320px">▶ BẮT ĐẦU LÀM BÀI</button>
     </div>
     <div class="ie-main" id="ieMain">
-      <div class="ie-bar"><div class="ie-tabs" id="ieTabs"></div><div class="ie-statusbar"><span class="ai-status-pill" id="ieAiPill">🤖 Chưa kiểm tra AI</span><span class="timer" id="ieTimer">--:--</span></div></div>
-      <div class="ie-ai" id="ieAi"><b>🔑 Nhà cung cấp AI:</b><select id="ieAiKey"><option value="">— Mặc định trong Cài đặt —</option></select>
-        <button type="button" id="ieAiCheck" class="btn-check">🔄 Kiểm tra AI</button><span id="ieAiMsg" style="font-size:12.5px;color:#6f6f6f"></span></div>
+      <div class="ie-bar"><div class="ie-tabs" id="ieTabs"></div><div class="ie-statusbar"><span class="timer" id="ieTimer">--:--</span></div></div>
+      <div class="ai-bar ie-aibar" id="ieAi" style="display:none">
+        <div class="ai-bar-info"><div class="ai-icon">🤖</div><div><div class="ai-title">Trạng thái AI chấm bài</div><div class="ai-desc" id="ieAiMsg">Chưa kiểm tra kết nối.</div></div></div>
+        <div class="ai-selectors" id="ieAiSel"></div>
+        <div class="ai-status-wrap"><span class="ai-status-pill" id="ieAiPill">🤖 Chưa kiểm tra AI</span><button type="button" id="ieAiCheck" class="btn-check">🔄 Kiểm tra AI</button></div>
+      </div>
       <div class="ie-note paused" id="ieTimerNote" style="display:none"></div>
       <div class="lock-msg" id="ieLock"></div>
       <div class="ie-ptabs" id="iePtabs"></div><div class="ie-palette" id="iePalette"></div>
@@ -147,15 +151,36 @@ export async function ieltsPracticePage(ctx, id, opts = {}) {
   const subId = (() => { let v = null; try { v = localStorage.getItem(subKey); } catch { /* bỏ qua */ } if (!v) { v = newId(); try { localStorage.setItem(subKey, v); } catch { /* bỏ qua */ } } return v; })();
   const host = {
     imageUrl, lockAudio, loadAudio: (m, cb) => loadAudio(m, cb, shared),
-    providers: async () => { const r = await get('/api/ai/providers'); return (r.providers || []).filter((p) => p.keySet !== false).map((p) => ({ id: p.id, label: p.label || p.name || p.id })); },
-    checkAi: async (provider) => { const r = await post('/api/ai/test', { provider: provider || undefined }); return r.result || {}; },
-    submit: async (answers, provider, onStatus) => {
+    mountAiPicker: (box, onChange) => {
+      let ai = null, cur = null, modelEl = null;
+      const rnd = h('button', { class: 'btn-outline', type: 'button', title: 'Chọn ngẫu nhiên model' }, '🎲');
+      const ready = () => (ai ? ai.providers.filter((p) => p.enabled !== false && (ai.vault.items[p.id] || {}).keySet) : []);
+      const prov = () => (ai ? ai.providers.find((p) => p.id === cur) : null);
+      const draw = () => {
+        const rd = ready();
+        if (!rd.length) { box.replaceChildren(h('a', { class: 'btn-outline', href: '#/settings/ai', style: 'text-decoration:none' }, 'Thêm API key AI →')); return; }
+        if (!cur || !rd.some((p) => p.id === cur)) cur = rd.some((p) => p.id === ai.vault.provider) ? ai.vault.provider : rd[0].id;
+        const p = prov(), saved = (ai.vault.items[cur] || {}).model || '';
+        const provSel = h('select', { id: 'ieProv', 'aria-label': 'AI', ...pickerAttrs('ai') }, ...rd.map((x) => h('option', { value: x.id, selected: x.id === cur }, aiTitle(x, ai.vault.items[x.id]))));
+        provSel.addEventListener('change', () => { cur = provSel.value; draw(); onChange(); });
+        modelEl = modelSelect(p, saved); modelEl.id = 'ieModel';
+        modelEl.addEventListener('change', onChange);
+        rnd.hidden = !(p.models && p.models.length);
+        box.replaceChildren(h('div', { class: 'field' }, h('label', { for: 'ieProv' }, '🔑 AI Key:'), provSel), h('div', { class: 'field' }, h('label', { for: 'ieModel' }, '🤖 Model:'), modelEl), rnd);
+        enhancePickers(box);
+      };
+      rnd.addEventListener('click', () => { const p = prov(); if (!p || !p.models || !p.models.length) return; modelEl.value = p.models[Math.floor(Math.random() * p.models.length)]; modelEl.dispatchEvent(new Event('change')); });
+      const loaded = Promise.all([get('/api/ai/providers'), get('/api/me/vault')]).then(([a, b]) => { ai = { providers: a.providers, vault: b.vault }; }).catch(() => { ai = null; }).then(draw);
+      return { loaded, hasKeys: () => ready().length > 0, provider: () => cur || '', model: () => ((modelEl && modelEl.value) || '').trim() };
+    },
+    checkAi: async (provider, model) => { const r = await post('/api/ai/test', { provider: provider || undefined, model: model || undefined }, { timeout: 60000 }); return r.result || {}; },
+    submit: async (answers, provider, model, onStatus) => {
       const body = { answers, startedAt, durationSec: (Date.now() - new Date(startedAt)) / 1000 };
       const r = shared ? await put(`/api/shares/${shared}/submissions/${subId}`, body, { retry: true }) : await put(`/api/submissions/${subId}`, { itemType: 'quiz', itemId: id, ...body }, { retry: true });
       let sub = r.submission, aiError = null;
       if (sub.result && sub.result.manualPending > 0) {
         onStatus('AI đang chấm Writing…');
-        try { sub = (await post(`/api/submissions/${subId}/ai-grade`, { provider: provider || undefined }, { timeout: 150000 })).submission; }
+        try { sub = (await post(`/api/submissions/${subId}/ai-grade`, { provider: provider || undefined, model: model || undefined }, { timeout: 150000 })).submission; }
         catch (e) { aiError = e.message; toast('AI chưa chấm được Writing: ' + e.message + ' — bạn có thể chấm lại ở trang kết quả.', 'err', 7000); }
       }
       try { localStorage.removeItem(subKey); } catch { /* bỏ qua */ }

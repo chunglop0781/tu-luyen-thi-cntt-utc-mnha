@@ -68,21 +68,22 @@ export function mountIeltsTake(root, CFG, host) {
 
     // ---------- kiểm tra AI ----------
     function setAi(kind, text) { var p = $('ieAiPill'); p.className = 'ai-status-pill ' + kind; p.textContent = text; }
-    function loadKeys() {
-        host.providers().then(function (list) {
-            var sel = $('ieAiKey');
-            list.forEach(function (k) { var o = h('option', '', k.label || k.id); o.value = k.id; sel.appendChild(o); });
-        }).catch(function () { /* dùng mặc định */ });
-    }
+    var picker = host.mountAiPicker($('ieAiSel'), function () {      // đổi key/model → phải kiểm tra lại
+        st.aiOk = false; setAi('', '🤖 Chưa kiểm tra AI'); $('ieAiMsg').textContent = 'Đổi key/model — hãy kiểm tra lại kết nối.'; renderTimer();
+    });
     function checkAi() {
         if (st.aiChecking) return Promise.resolve();
         st.aiChecking = true; $('ieAiCheck').disabled = true; setAi('checking', '🤖 Đang kiểm tra AI…');
-        return host.checkAi($('ieAiKey').value).then(function (d) {
-            st.aiOk = true; setAi('connected', '🤖 Đã kết nối' + (d && d.model ? ' (' + d.model + ')' : '')); $('ieAiMsg').textContent = '';
+        return picker.loaded.then(function () {
+            if (!picker.hasKeys()) throw new Error('Chưa có API key AI nào — vào Cài đặt → Nhà cung cấp AI để thêm.');
+            return host.checkAi(picker.provider(), picker.model());
+        }).then(function (d) {
+            st.aiOk = true; setAi('connected', '🤖 Đã kết nối' + (d && d.model ? ' (' + d.model + ')' : '')); $('ieAiMsg').textContent = d && d.ms ? 'model ' + d.model + ' · ' + d.ms + 'ms' : '';
         }).catch(function (e) {
             st.aiOk = false; setAi('error', '🤖 Chưa kết nối AI'); $('ieAiMsg').textContent = e.message;
         }).then(function () { st.aiChecking = false; $('ieAiCheck').disabled = false; renderTimer(); });
     }
+    function syncAiBar() { $('ieAi').style.display = (curSec() && curSec().skill === 'writing') ? '' : 'none'; }
 
     // ---------- dựng đề ----------
     var audioEls = [];
@@ -97,7 +98,7 @@ export function mountIeltsTake(root, CFG, host) {
         });
     }
     function go(si, pi) {
-        st.sec = si; st.part = pi; renderTabs(); renderPanels(); renderTimer();
+        st.sec = si; st.part = pi; renderTabs(); renderPanels(); renderTimer(); syncAiBar();
         if (curSec().skill === 'writing' && !st.aiOk && !st.aiChecking) checkAi();
     }
     function renderPtabs() {
@@ -302,7 +303,7 @@ export function mountIeltsTake(root, CFG, host) {
         if (!st.timeUp && !confirm(left ? 'Còn ' + left + ' mục chưa làm. Vẫn nộp bài?' : 'Nộp bài ngay?')) return;
         st.submitting = true; var b = $('ieSubmit'); b.disabled = true; b.textContent = '🤖 Đang chấm (AI chấm Writing có thể mất vài chục giây)…';
         setAi('checking', '🤖 AI đang chấm Writing…');
-        host.submit(st.answers, $('ieAiKey').value || '', function (msg) { setAi('checking', '🤖 ' + msg); })
+        host.submit(st.answers, picker.provider(), picker.model(), function (msg) { setAi('checking', '🤖 ' + msg); })
             .then(function (d) {
                 st.submitted = true; clearDraft(); renderPanels(); renderTimer();
                 setAi('connected', '🤖 Đã chấm xong'); b.textContent = '✓ Đã nộp';
@@ -325,7 +326,6 @@ export function mountIeltsTake(root, CFG, host) {
     function onUnload(e) { if (st.started && !st.submitted) { save(); e.preventDefault(); e.returnValue = ''; } }
     function destroy() { if (destroyed) return; destroyed = true; clearInterval(st.tick); window.removeEventListener('beforeunload', onUnload); }
     restore();
-    loadKeys();
     $('ieStartBtn').onclick = start;
     $('ieAiCheck').onclick = checkAi;
     $('ieSubmit').onclick = submit;
