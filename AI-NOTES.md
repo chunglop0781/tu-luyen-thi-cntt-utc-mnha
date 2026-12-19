@@ -92,3 +92,10 @@ Khi cần một màn hình có sẵn ở bản cũ (`views/*.pug`, `public/js/*.
 - Đồng hồ: tạm dừng khi đang ở Writing mà AI chưa kết nối (`POST /api/ai/test`); sang Nghe/Đọc hoặc kết nối được AI thì chạy lại.
 - Prompt chuyển đề → JSON dán thẳng vào trình soạn: `legacy/ieltsPrompts.js` (giữ đồng bộ với bản chính).
 - Test: `backend/test/run.js` có 1 ca IELTS đầu-cuối (audio khung, lưu đề, làm bài, AI chấm Writing, phân tích AI, chia sẻ + audio chia sẻ, xoá bài xoá audio) → 100 đạt.
+
+## Take note (trắc nghiệm + IELTS) — xem CHANGES-take-note.md
+- Module dùng chung `frontend/legacy/takeNote.js` (`createTakeNote`, `renderNotesCard`, `highlightZones`) + `css/take-note.css` (biến màu theme, KHÔNG qua gen_dark.py). Vùng được highlight = phần tử có `data-tn-zone="<khoá ổn định>"` (+ `data-tn-label`); khoá: `c:<clusterId>`, `q:<questionId>` (trắc nghiệm); `p:/i:/n:<secId>:<partIdx>`, `g:<firstQuestionId>`, `w:<questionId>` (IELTS). Đổi khoá = mất vị trí highlight của bài nộp cũ → đừng đổi.
+- Sau MỖI lần dựng lại nội dung phải gọi `tn.scan(rootEl)` (trắc nghiệm: gọi trong callback sau `typesetMath`). Module trả `dispose` của quizTake / ieltsTake phải gọi `tn.destroy()` (có listener trên `document`).
+- Notes lưu ở `submission.notes[]` (`sanitizeNotes` trong `validate.js`), gửi trong body nộp bài (`notes`). Riêng tư: `sharedSubmission` bỏ `notes`. Nháp ở `localStorage['tn:<khoá bài>']`.
+- Test: `backend/test/run.js` (notes) + `backend/test/e2e-take-note.js` (Chromium).
+

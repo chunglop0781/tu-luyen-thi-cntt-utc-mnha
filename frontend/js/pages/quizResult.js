@@ -1,4 +1,5 @@
 import { h, rich, safeHtml } from '../ui.js';
+import { renderNotesCard, highlightZones } from '../../legacy/takeNote.js';
 
 /* Khối kết quả trắc nghiệm — chuyển NGUYÊN từ mixin renderQuizResult (views/partials/quiz-result.pug) của luyen-thi:
    ① Kết quả (điểm, chip Đúng/Sai/Chưa làm) → Bản đồ câu hỏi + bộ lọc → 🎧 bài nghe → ② từng phần: câu hỏi, đáp án, giải thích.
@@ -106,13 +107,13 @@ export function renderQuizResult(s) {
       const cl = q.clusterId ? clMap[q.clusterId] : null;
       if (cl && (qi === 0 || p.questions[qi - 1].clusterId !== q.clusterId)) {
         const nos = (cl.questionIds || []).map((id) => (meta[id] ? meta[id].no : id)).join(', ');
-        sec.append(h('div', { class: 'qr-cluster' }, h('div', { class: 'qr-cluster-title' }, `📖 Dữ kiện dùng chung cho câu ${nos}`), cl.text ? h('div', { style: 'white-space:pre-line' }, hl(cl.text)) : null, imgOf(cl.image)));
+        sec.append(h('div', { class: 'qr-cluster' }, h('div', { class: 'qr-cluster-title' }, `📖 Dữ kiện dùng chung cho câu ${nos}`), cl.text ? h('div', { style: 'white-space:pre-line', 'data-tn-zone': `c:${cl.id}`, 'data-tn-label': `Dữ kiện dùng chung cho câu ${nos}` }, hl(cl.text)) : null, imgOf(cl.image)));
       }
       const m = meta[q.id] || { no: '?', status: 'blank', earned: null, points: null }, stt = ST[m.status];
       const art = h('article', { class: `qr-q qr-${m.status}`, id: `review-${q.id}`, 'data-status': m.status },
         h('div', { class: 'qr-q-head' }, h('span', { class: 'qr-q-no', id: `qc-${m.no}` }, `Câu ${m.no}`), h('span', { class: `qr-badge qr-b-${m.status}` }, `${stt.icon} ${stt.text}`),
           m.points != null && m.earned != null ? h('span', { class: 'qr-q-pts' }, `${fmt(m.earned)}/${fmt(m.points)} điểm`) : null),
-        h('div', { class: 'qr-q-text' }, hl(q.text)), imgOf(q.image));
+        h('div', { class: 'qr-q-text', 'data-tn-zone': `q:${q.id}`, 'data-tn-label': `Câu ${m.no}` }, hl(q.text)), imgOf(q.image));
       if (pk === 'mcq') {
         const it = itemById[q.id] || {}, chosenArr = Array.isArray(it.studentAnswer) ? it.studentAnswer : isBlank(it.studentAnswer) ? [] : [it.studentAnswer];
         if (q.multi) art.append(h('div', { class: 'qr-sub', style: 'margin-bottom:4px' }, '(Chọn nhiều đáp án — phải chọn đủ và không thừa)'));
@@ -151,6 +152,10 @@ export function renderQuizResult(s) {
     topBtn.classList.toggle('show', (window.scrollY || document.documentElement.scrollTop || 0) > 300);
   };
   root.append(topBtn); window.addEventListener('scroll', onScroll, { passive: true }); setTimeout(onScroll, 0);
-  if (window.MathJax && window.MathJax.typesetPromise) setTimeout(() => window.MathJax.typesetPromise([root]).catch(() => {}), 0);
+  // Take note đã lưu lúc làm bài: thẻ danh sách ngay dưới điểm + highlight vẽ lại trên dữ kiện / đề câu hỏi (vẽ SAU MathJax để không cắt ngang công thức)
+  const notes = Array.isArray(s.notes) ? s.notes : [];
+  if (notes.length) root.insertBefore(renderNotesCard(notes), root.children[1] || null);
+  const paint = () => { if (notes.length) highlightZones(root, notes); };
+  if (window.MathJax && window.MathJax.typesetPromise) setTimeout(() => window.MathJax.typesetPromise([root]).catch(() => {}).then(paint), 0); else paint();
   return root;
 }

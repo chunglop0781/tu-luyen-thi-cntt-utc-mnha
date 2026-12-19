@@ -1,3 +1,5 @@
+import { createTakeNote, renderNotesCard } from './takeNote.js';
+
 /** root = phần tử chứa markup (pages/ielts.js dựng); CFG = { itemId, userId, title, duration, quiz (view cho sinh viên), readOnly }. Trả về hàm dọn dẹp. */
 export function mountIeltsTake(root, CFG, host) {
     var Q = CFG.quiz, SECS = Q.sections || [];
@@ -8,21 +10,35 @@ export function mountIeltsTake(root, CFG, host) {
     var SKILL_LABEL = { listening: 'Listening', reading: 'Reading', writing: 'Writing', speaking: 'Speaking' };
     var KEY = 'ielts:' + CFG.itemId + ':' + (CFG.userId || '');
 
-    var st = { started: false, submitted: false, submitting: false, sec: 0, part: 0, answers: {}, timeLeft: CFG.duration ? CFG.duration * 60 : null,
-        aiOk: false, aiChecking: false, tick: null, timeUp: false };
+    // Chế độ giờ: 'none' (không đếm) | 'shared' (1 đồng hồ chung — mặc định) | 'section' (mỗi kỹ năng A/B/C… một đồng hồ riêng, không dùng chung)
+    var MODE = !CFG.duration ? 'none' : (Q.timerMode === 'section' && SECS.some(function (s) { return s.duration; }) ? 'section' : 'shared');
+    var st = { started: false, submitted: false, submitting: false, sec: 0, part: 0, answers: {}, timeLeft: MODE === 'shared' ? CFG.duration * 60 : null,
+        secLeft: {}, secDone: {}, aiOk: false, aiChecking: false, tick: null, timeUp: false };
+    if (MODE === 'section') SECS.forEach(function (s) { if (s.duration && !s.maintenance) st.secLeft[s.id] = s.duration * 60; });
+
+    // ---------- Take note (bôi đen → highlight / ghi chú; lưu nháp, gửi kèm khi nộp) ----------
+    var tn = createTakeNote({ storageKey: KEY, context: function () {
+        var s = curSec(); if (!s || s.maintenance) return '';
+        var p = (s.parts || [])[st.part];
+        return LETTER[st.sec] + '. ' + secLabel(s) + (p && p.title ? ' · ' + p.title : '');
+    } });
+    function zlabel(extra) { var s = curSec(); return LETTER[st.sec] + '. ' + secLabel(s) + (extra ? ' · ' + extra : ''); }
+    function zone(node, key, label) { node.setAttribute('data-tn-zone', key); node.setAttribute('data-tn-label', label); return node; }
 
     // ---------- nháp ----------
     function save() {
-        try { localStorage.setItem(KEY, JSON.stringify({ a: st.answers, t: st.timeLeft, at: Date.now() })); } catch (e) { /* ignore */ }
+        try { localStorage.setItem(KEY, JSON.stringify({ a: st.answers, t: st.timeLeft, sl: st.secLeft, sd: st.secDone, m: MODE, at: Date.now() })); } catch (e) { /* ignore */ }
     }
     function restore() {
         try {
             var d = JSON.parse(localStorage.getItem(KEY) || 'null');
             if (!d || Date.now() - d.at > 7 * 864e5) return;
-            st.answers = d.a || {}; if (CFG.duration && typeof d.t === 'number') st.timeLeft = d.t;
+            st.answers = d.a || {};
+            if (MODE === 'shared' && typeof d.t === 'number') st.timeLeft = d.t;
+            if (MODE === 'section' && d.m === 'section') { Object.keys(st.secLeft).forEach(function (k) { if (d.sl && typeof d.sl[k] === 'number') st.secLeft[k] = d.sl[k]; if (d.sd && d.sd[k]) st.secDone[k] = true; }); }
         } catch (e) { /* ignore */ }
     }
-    function clearDraft() { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } }
+    function clearDraft() { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } tn.clearDraft(); }
 
     // ---------- tiện ích ----------
     function words(s) { var m = String(s || '').trim().match(/\S+/g); return m ? m.length : 0; }
@@ -35,28 +51,50 @@ export function mountIeltsTake(root, CFG, host) {
     function isDone(id) { var v = st.answers[id]; return !!(v && (!Array.isArray(v) || v.length)); }
     function curSec() { return SECS[st.sec]; }
     function allQs(sec) { var out = []; (sec.parts || []).forEach(function (p, pi) { p.groups.forEach(function (g) { g.questions.forEach(function (q) { out.push({ q: q, g: g, pi: pi }); }); }); }); return out; }
-    function locked() { return st.submitted || st.timeUp || CFG.readOnly; }
+    function secLocked() { var s = curSec(); return MODE === 'section' && !!(s && st.secDone[s.id]); }
+    function locked() { return st.submitted || st.timeUp || CFG.readOnly || secLocked(); }
+    function secLabel(s) { return String(s.title || SKILL_LABEL[s.skill]).replace(/^[A-H]\s*[.)]\s*/, ''); }
 
     // ---------- đồng hồ ----------
     function fmt(s) { var m = Math.floor(s / 60), r = s % 60; return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r; }
     function paused() { var s = curSec(); return !!(s && s.skill === 'writing' && !st.aiOk); }
+    function curLeft() { if (MODE === 'shared') return st.timeLeft; var s = curSec(); return s && st.secLeft[s.id] != null ? st.secLeft[s.id] : null; }
     function renderTimer() {
-        var t = $('ieTimer'), note = $('ieTimerNote');
-        if (st.timeLeft === null) { t.textContent = '∞'; t.className = 'timer'; note.style.display = 'none'; return; }
-        t.textContent = fmt(Math.max(0, st.timeLeft));
+        var t = $('ieTimer'), note = $('ieTimerNote'), left = curLeft();
+        if (MODE === 'none' || left === null) {
+            t.textContent = MODE === 'section' ? '—' : '∞'; t.className = 'timer'; note.style.display = 'none';
+            if (MODE === 'section' && curSec() && curSec().maintenance) t.textContent = '—';
+            return;
+        }
+        var s = curSec(), prefix = MODE === 'section' ? LETTER[st.sec] + ' · ' : '';
+        t.textContent = prefix + fmt(Math.max(0, left));
         var p = paused();
-        t.className = 'timer' + (p ? ' waiting' : (st.timeLeft <= 60 ? ' danger' : (st.timeLeft <= 300 ? ' warning' : '')));
+        t.className = 'timer' + (p ? ' waiting' : (left <= 60 ? ' danger' : (left <= 300 ? ' warning' : '')));
         if (p && st.started && !st.submitted) {
             note.style.display = ''; note.textContent = '⏸ Đồng hồ đang tạm dừng — chờ kết nối AI chấm Writing. Kết nối được AI (hoặc chuyển sang phần Nghe / Đọc) thì đồng hồ chạy tiếp.';
+        } else if (MODE === 'section' && s && st.secDone[s.id] && !st.submitted) {
+            note.style.display = ''; note.textContent = '⏰ Phần ' + LETTER[st.sec] + ' đã hết giờ nên bị khoá (chỉ xem được). Chuyển sang phần khác hoặc bấm “Nộp bài”.';
         } else note.style.display = 'none';
+    }
+    function nextOpenSection() {
+        for (var i = 0; i < SECS.length; i++) { var s = SECS[i]; if (!s.maintenance && !st.secDone[s.id] && st.secLeft[s.id] != null) return i; }
+        return -1;
     }
     function startTick() {
         if (st.tick) return;
         st.tick = setInterval(function () {
             if (!root.isConnected) return destroy();
-            if (!st.started || st.submitted || st.timeLeft === null || paused()) return renderTimer();
-            st.timeLeft -= 1; if (st.timeLeft % 5 === 0) save();
-            if (st.timeLeft <= 0) { st.timeLeft = 0; onTimeUp(); }
+            if (!st.started || st.submitted || paused()) return renderTimer();
+            if (MODE === 'shared') {
+                st.timeLeft -= 1; if (st.timeLeft % 5 === 0) save();
+                if (st.timeLeft <= 0) { st.timeLeft = 0; onTimeUp(); }
+            } else if (MODE === 'section') {
+                var s = curSec();
+                if (s && !s.maintenance && !st.secDone[s.id] && st.secLeft[s.id] != null) {
+                    st.secLeft[s.id] -= 1; if (st.secLeft[s.id] % 5 === 0) save();
+                    if (st.secLeft[s.id] <= 0) { st.secLeft[s.id] = 0; onSectionTimeUp(s); }
+                }
+            }
             renderTimer();
         }, 1000);
     }
@@ -64,6 +102,15 @@ export function mountIeltsTake(root, CFG, host) {
         st.timeUp = true;
         var l = $('ieLock'); l.className = 'lock-msg show timeup'; l.textContent = '⏰ Hết giờ! Ô nhập đã khoá — hãy bấm "Nộp bài" ngay.';
         renderPanels();
+    }
+    /** Hết giờ MỘT kỹ năng: khoá kỹ năng đó rồi chuyển sang kỹ năng kế tiếp còn giờ; hết sạch thì khoá cả bài. */
+    function onSectionTimeUp(s) {
+        st.secDone[s.id] = true; save();
+        var nx = nextOpenSection(), l = $('ieLock');
+        if (nx < 0) { onTimeUp(); l.textContent = '⏰ Hết giờ tất cả các phần! Ô nhập đã khoá — hãy bấm "Nộp bài" ngay.'; return; }
+        l.className = 'lock-msg show timeup'; l.textContent = '⏰ Hết giờ phần ' + LETTER[SECS.indexOf(s)] + ' (' + secLabel(s) + ') — đã khoá phần này và chuyển sang phần ' + LETTER[nx] + ' (' + secLabel(SECS[nx]) + ').';
+        go(nx, 0);
+        setTimeout(function () { if (l.textContent.indexOf('Hết giờ phần') === 0) l.className = 'lock-msg'; }, 8000);
     }
 
     // ---------- kiểm tra AI ----------
@@ -93,6 +140,7 @@ export function mountIeltsTake(root, CFG, host) {
             var b = h('button', 'ie-tab' + (i === st.sec ? ' active' : '') + (s.maintenance ? ' maint' : ''), LETTER[i] + '. ' + String(s.title || SKILL_LABEL[s.skill]).replace(/^[A-H]\s*[.)]\s*/, ''));
             b.type = 'button';
             if (s.maintenance) b.appendChild(h('small', '', '🔧'));
+            else if (MODE === 'section' && s.duration) b.appendChild(h('small', '', (st.secDone[s.id] ? ' 🔒' : ' ⏱' + s.duration + 'p')));
             b.onclick = function () { go(i, 0); };
             box.appendChild(b);
         });
@@ -142,18 +190,19 @@ export function mountIeltsTake(root, CFG, host) {
         $('ieLeftTitle').textContent = (p.title || s.title);
         $('ieRightTitle').textContent = s.title || SKILL_LABEL[s.skill];
         // trái: hướng dẫn, audio, bài đọc, ảnh
-        if (s.instructionsHtml) { var ins = h('div', 'ie-instr'); ins.innerHTML = s.instructionsHtml; L.appendChild(ins); }
-        if (p.note) { var nt = h('div', 'ie-instr'); nt.innerHTML = p.note; L.appendChild(nt); }
+        if (s.instructionsHtml) { var ins = h('div', 'ie-instr'); ins.innerHTML = s.instructionsHtml; zone(ins, 'i:' + s.id + ':' + st.part, zlabel('Hướng dẫn')); L.appendChild(ins); }
+        if (p.note) { var nt = h('div', 'ie-instr'); nt.innerHTML = p.note; zone(nt, 'n:' + s.id + ':' + st.part, zlabel((p.title || 'Part ' + (st.part + 1)) + ' — ghi chú đề')); L.appendChild(nt); }
         if (p.audio) L.appendChild(audioBar(p));
         if (p.passage || p.passageTitle) {
             var ps = h('div', 'ie-passage'); if (p.passageTitle) ps.appendChild(h('h4', '', p.passageTitle));
-            var body = h('div'); body.innerHTML = p.passage || ''; ps.appendChild(body); L.appendChild(ps);
+            var body = h('div'); body.innerHTML = p.passage || ''; zone(body, 'p:' + s.id + ':' + st.part, zlabel(p.passageTitle || p.title || 'Bài đọc')); ps.appendChild(body); L.appendChild(ps);
         }
         if (p.image) L.appendChild(img(p.image));
         if (!L.childNodes.length) L.appendChild(h('p', 'ie-instr', 'Làm các câu hỏi ở khung bên phải.'));
         // phải: các nhóm câu
         p.groups.forEach(function (g) { R.appendChild(renderGroup(g)); });
         if (!p.groups.length) R.appendChild(h('p', '', 'Part này chưa có câu hỏi.'));
+        tn.scan(root);
     }
     function img(src) {
         var i = document.createElement('img'); i.className = 'ie-img'; i.alt = '';
@@ -198,6 +247,7 @@ export function mountIeltsTake(root, CFG, host) {
         }
         if (g.type === 'completion') box.appendChild(completion(g));
         else g.questions.forEach(function (q) { box.appendChild(question(g, q)); });
+        if (g.type !== 'writing' && g.questions.length) zone(box, 'g:' + g.questions[0].id, zlabel(rg || (g.title ? 'Nhóm câu hỏi' : 'Câu hỏi')));
         return box;
     }
     function qwrap(q, inner, label) {
@@ -282,7 +332,7 @@ export function mountIeltsTake(root, CFG, host) {
     }
     function writingBox(q) {
         var box = h('div', 'ie-writing');
-        var pr = h('div', 'ie-instr'); pr.innerHTML = q.prompt || ''; box.appendChild(pr);
+        var pr = h('div', 'ie-instr'); pr.innerHTML = q.prompt || ''; zone(pr, 'w:' + q.id, zlabel('Đề Writing')); box.appendChild(pr);
         if (q.image) box.appendChild(img(q.image));
         var ta = document.createElement('textarea'); ta.className = 'writing-input'; ta.placeholder = 'Viết bài của bạn ở đây…'; ta.value = st.answers[q.id] || ''; ta.disabled = locked();
         var info = h('div', 'writing-info'), wc = h('span', 'word-count'); info.appendChild(wc);
@@ -303,12 +353,13 @@ export function mountIeltsTake(root, CFG, host) {
         if (!st.timeUp && !confirm(left ? 'Còn ' + left + ' mục chưa làm. Vẫn nộp bài?' : 'Nộp bài ngay?')) return;
         st.submitting = true; var b = $('ieSubmit'); b.disabled = true; b.textContent = '🤖 Đang chấm (AI chấm Writing có thể mất vài chục giây)…';
         setAi('checking', '🤖 AI đang chấm Writing…');
-        host.submit(st.answers, picker.provider(), picker.model(), function (msg) { setAi('checking', '🤖 ' + msg); })
+        host.submit(st.answers, picker.provider(), picker.model(), function (msg) { setAi('checking', '🤖 ' + msg); }, tn.get())
             .then(function (d) {
-                st.submitted = true; clearDraft(); renderPanels(); renderTimer();
+                st.submitted = true; tn.lock(); clearDraft(); renderPanels(); renderTimer();
                 setAi('connected', '🤖 Đã chấm xong'); b.textContent = '✓ Đã nộp';
                 var box = $('ieResult'); box.classList.add('show');
                 host.renderResult($('ieResultBody'), d);
+                if (tn.get().length) $('ieResultBody').appendChild(renderNotesCard(tn.get()));   // Take note hiện lại ngay sau khi nộp để ôn
                 var a = h('a', '', 'Xem chi tiết đầy đủ →'); a.href = '#/submission/' + d.submissionId; a.style.cssText = 'display:inline-block;margin-top:12px;font-weight:700;color:#a61c2f';
                 $('ieResultBody').appendChild(a);
                 box.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -319,12 +370,13 @@ export function mountIeltsTake(root, CFG, host) {
 
     // ---------- khởi động ----------
     function start() {
-        st.started = true; $('ieStart').style.display = 'none'; $('ieMain').classList.add('show');
+        st.started = true; tn.show(); $('ieStart').style.display = 'none'; $('ieMain').classList.add('show');
         var first = 0; for (var i = 0; i < SECS.length; i++) { if (!SECS[i].maintenance) { first = i; break; } }
+        if (MODE === 'section' && st.secDone[SECS[first].id]) { var nx = nextOpenSection(); if (nx >= 0) first = nx; }
         renderTabs(); go(first, 0); renderTimer(); startTick();
     }
     function onUnload(e) { if (st.started && !st.submitted) { save(); e.preventDefault(); e.returnValue = ''; } }
-    function destroy() { if (destroyed) return; destroyed = true; clearInterval(st.tick); window.removeEventListener('beforeunload', onUnload); }
+    function destroy() { if (destroyed) return; destroyed = true; tn.destroy(); clearInterval(st.tick); window.removeEventListener('beforeunload', onUnload); }
     restore();
     $('ieStartBtn').onclick = start;
     $('ieAiCheck').onclick = checkAi;

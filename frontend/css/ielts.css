@@ -94,3 +94,49 @@
 .badge.ielts{background:#a61c2f;color:#fff}
 .ie-result-card{padding:18px}
 .lesson-page .ie-aibar{margin:0 0 14px}
+
+/* ───────── Xem lại bài IELTS đã nộp (ieltsReview.js) — dùng chung giao diện .qr-* của trắc nghiệm ───────── */
+.ier-page .ie-logo-head{margin-bottom:14px}
+.ier-map{margin-top:12px}
+.ier-map-title{font-weight:700;color:#a61c2f;font-size:.92rem}
+.ier-chip-manual{background:#dbeafe;border-color:#2563eb;color:#1e40af}
+.qr-cell.qr-manual,.qr-b-manual{background:#dbeafe;border-color:#2563eb;color:#1e40af}
+.qr-q.qr-manual{border-left-color:#2563eb}
+.ier-sec{border-bottom:2px solid #a61c2f;padding-bottom:4px;color:#a61c2f}
+.ier-sec-score{font-weight:600;color:#6b7280;font-size:.85rem}
+.ier-part{margin:14px 0 8px}
+.ier-part-title{font-weight:800;font-size:1.02rem;margin-bottom:4px}
+.ier-det{border:1px solid #e5e7eb;border-radius:10px;padding:8px 12px;margin:8px 0;background:#fff}
+.ier-det>summary{cursor:pointer;font-weight:700}
+.ier-prose{line-height:1.65;margin:6px 0}
+.ier-group .ie-opts-box{margin-top:8px}
+.ier-sub{font-weight:700;margin:10px 0 4px}
+.ier-essay{border:1px solid #e5e7eb;border-radius:8px;background:#fafafa;padding:10px 12px;max-height:420px;overflow:auto}
+.ier-essay pre{margin:0;white-space:pre-wrap;font-family:inherit}
+.ier-sample{background:#f0fdf4;border-color:#86efac}
+.ier-you{color:#b91c1c}
+.ier-blank{display:inline-block;border:1.5px solid;border-radius:6px;padding:0 6px;margin:1px 2px;font-weight:600;text-decoration:none;line-height:1.7}
+.ier-blank.qr-correct{background:#dcfce7;border-color:#16a34a;color:#166534}
+.ier-blank.qr-wrong{background:#fee2e2;border-color:#dc2626;color:#991b1b}
+.ier-blank.qr-partial{background:#fef3c7;border-color:#d97706;color:#92400e}
+.ier-blank.qr-blank{background:#f3f4f6;border-color:#9ca3af;color:#4b5563}
+.ier-fix{font-weight:700;color:#166534}
+.ier-form .ier-lbl{width:32%;font-weight:700;background:#fafafa}
+.ier-notes{border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;background:#fff}
+.ier-h{font-weight:800;margin:6px 0 2px}
+.ier-line{margin:4px 0;line-height:1.8}
+.ie-secdur-f{display:inline-flex;flex-direction:column;font-size:.8rem;font-weight:600;gap:2px}
+.ie-secdur:disabled{opacity:.45;cursor:not-allowed}
+html[data-theme="dark"] .ier-det,html[data-theme="dark"] .ier-notes{background:#161b26;border-color:#2a3142}
+html[data-theme="dark"] .ier-essay{background:#1a1f2b;border-color:#2a3142}
+html[data-theme="dark"] .ier-sample{background:#10301f;border-color:#1d6b3a;color:#bbf7d0}
+html[data-theme="dark"] .ier-map-title,html[data-theme="dark"] .ier-sec{color:#fca5a5}
+html[data-theme="dark"] .ier-sec-score{color:#9ca3af}
+html[data-theme="dark"] .ier-you{color:#fca5a5}
+html[data-theme="dark"] .ier-fix{color:#86efac}
+html[data-theme="dark"] .ier-form .ier-lbl{background:#1a1f2b}
+html[data-theme="dark"] .ier-blank.qr-correct{background:#10301f;color:#86efac}
+html[data-theme="dark"] .ier-blank.qr-wrong{background:#3b1a1a;color:#fca5a5}
+html[data-theme="dark"] .ier-blank.qr-partial{background:#3d3510;color:#fde047}
+html[data-theme="dark"] .ier-blank.qr-blank{background:#252b3b;color:#9ca3af}
+html[data-theme="dark"] .qr-cell.qr-manual,html[data-theme="dark"] .qr-b-manual,html[data-theme="dark"] .ier-chip-manual{background:#1e3a5f;color:#93c5fd}

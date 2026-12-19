@@ -10,6 +10,7 @@
      Nộp bài lưu kết quả TRƯỚC; phân tích AI chỉ bổ sung thêm vào JSON bài nộp.
    ============================================================ */
 import { lockSeek } from "../js/alarmSeekLock.js";
+import { createTakeNote, renderNotesCard } from "./takeNote.js";
 export function mountQuizTake(CFG, bridge) {
     "use strict";
     var __off = [];
@@ -66,6 +67,9 @@ export function mountQuizTake(CFG, bridge) {
         aiPanel: null
     };
 
+    // ---------- Take note: bôi đen dữ kiện / đề câu hỏi → highlight + ghi chú; lưu nháp, gửi kèm khi nộp ----------
+    var tn = createTakeNote({ storageKey: "quiz:" + CFG.lessonId, context: function () { return "Câu " + (state.current + 1) + " / " + questions.length; } });
+
     // ---------- DOM ----------
     function $(id) { return document.getElementById(id); }
     var el = {
@@ -102,14 +106,18 @@ export function mountQuizTake(CFG, bridge) {
         for (var k = 0; k < 3; k++) t = t.replace(/&lt;(sub|sup|i|em|u|code)&gt;([\s\S]*?)&lt;\/\1&gt;/gi, function (m, tag, inner) { return "<" + tag.toLowerCase() + ">" + inner + "</" + tag.toLowerCase() + ">"; });
         return t;
     }
-    function typesetMath(root) {
+    // after(): chạy SAU khi vẽ công thức xong (vẽ highlight Take note sau MathJax để không cắt ngang công thức $…$)
+    function typesetMath(root, after) {
+        var done = typeof after === "function" ? function () { try { after(); } catch (e) { /* bỏ qua */ } } : function () {};
         try {
             if (window.MathJax && typeof window.MathJax.typesetPromise === "function") {
                 if (typeof window.MathJax.typesetClear === "function") window.MathJax.typesetClear(root ? [root] : undefined);
-                window.MathJax.typesetPromise(root ? [root] : undefined).catch(function () {});
+                window.MathJax.typesetPromise(root ? [root] : undefined).catch(function () {}).then(done);
+                return;
             }
             // MathJax chưa tải xong: khi tải xong nó tự vẽ toàn bộ trang (gồm cả nội dung đã chèn)
         } catch (e) { /* bỏ qua: công thức hiện dạng chữ */ }
+        done();
     }
     // ★ Chuẩn bị HTML giải thích / nội dung chùm để chèn vào DOM (innerHTML).
     // Server đã sanitize: thẻ allowlist là thẻ thật, mọi "<" khác đã thành &lt;.
@@ -152,7 +160,7 @@ export function mountQuizTake(CFG, bridge) {
         var label = r ? (r[0] === r[1] ? "câu " + r[0] : "câu " + r[0] + "–" + r[1]) : "";
         return '<div class="cluster-box">' +
             '<div class="cluster-label">📖 Dữ kiện dùng chung' + (label ? " cho " + label : "") + "</div>" +
-            (c.text ? '<div class="cluster-text">' + decodeHtml(brk(c.text)) + "</div>" : "") +
+            (c.text ? '<div class="cluster-text" data-tn-zone="c:' + esc(c.id) + '" data-tn-label="Dữ kiện dùng chung' + (label ? " " + esc(label) : "") + '">' + decodeHtml(brk(c.text)) + "</div>" : "") +
             (c.image ? '<img class="cluster-image" src="' + esc(c.image) + '" alt="Hình minh hoạ chùm" loading="lazy" referrerpolicy="no-referrer">' : "") +
             "</div>";
     }
@@ -195,7 +203,7 @@ export function mountQuizTake(CFG, bridge) {
             return d;
         } catch (e) { return null; }
     }
-    function clearDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* noop */ } }
+    function clearDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* noop */ } tn.clearDraft(); }
 
     // ============================================================
     // CHUÔNG HẾT GIỜ (giữ đúng hành vi của lesson.pug)
@@ -391,12 +399,12 @@ export function mountQuizTake(CFG, bridge) {
             '<article class="question-card">' +
             '<span class="part-tag">Phần ' + (PART_ORDER.indexOf(q.part) + 1) + " · " + PART_TITLES[q.part] + "</span>" +
             clusterBox(q) +
-            '<div class="question-title"><span class="q-number">' + (state.current + 1) + "</span><h2>" + etxt(q.text) + "</h2></div>" +
+            '<div class="question-title"><span class="q-number">' + (state.current + 1) + '</span><h2 data-tn-zone="q:' + esc(q.id) + '" data-tn-label="Câu ' + (state.current + 1) + '">' + etxt(q.text) + "</h2></div>" +
             (q.image ? '<img class="q-image" src="' + esc(q.image) + '" alt="Hình minh hoạ" loading="lazy" referrerpolicy="no-referrer">' : "") +
             (q.part === "mcq" && q.multi ? '<div class="multi-hint">☑ Câu này có thể có nhiều đáp án đúng — chọn tất cả.</div>' : "") +
             (q.part === "fill" && q.partNote ? '<div class="fill-note">📝 ' + esc(q.partNote) + "</div>" : "") +
             body + "</article>";
-        typesetMath(el.qContainer);
+        typesetMath(el.qContainer, function () { tn.scan(el.qContainer); });
 
         // Gắn sự kiện
         if (q.part === "fill") {
@@ -519,7 +527,8 @@ export function mountQuizTake(CFG, bridge) {
         renderQuestion();
 
         try {
-            var data = await bridge.submit(buildAnswersPayload());
+            var data = await bridge.submit(buildAnswersPayload(), tn.get());
+            tn.lock();
 
             state.submitting = false;
             state.submitted = true;
@@ -609,7 +618,14 @@ export function mountQuizTake(CFG, bridge) {
             var first = q.cluster && (i === 0 || !questions[i - 1].cluster || questions[i - 1].cluster.id !== q.cluster.id);
             return (first ? clusterBox(q) : "") + reviewCard(q, i, byId[q.id] || {});
         }).join("");
-        typesetMath(el.review);
+        typesetMath(el.review, function () { tn.scan(el.review); });
+
+        // Take note đã làm hiện lại ngay dưới điểm để ôn (cả trong trang chi tiết bài nộp)
+        var oldNotes = el.result.querySelector(".tn-card"); if (oldNotes) oldNotes.remove();
+        if (tn.get().length) {
+            var rh = el.result.querySelector(".review-heading");
+            el.result.insertBefore(renderNotesCard(tn.get()), rh || el.review);
+        }
 
         el.result.classList.remove("hidden");
         setTimeout(function () { el.result.scrollIntoView({ behavior: "smooth", block: "start" }); }, 100);
@@ -829,12 +845,14 @@ export function mountQuizTake(CFG, bridge) {
             if (state.timerId) { clearInterval(state.timerId); state.timerId = null; }
             stopAlarm();
             pauseListen();
+            tn.reset();
             clearDraft();
             bridge.retry();
         });
     }
     $("retryBtn").addEventListener("click", function () {
         // Mỗi lần nộp là một bài nộp mới. Nếu muốn khoá làm lại thì sửa ở server (xem README: "Cho làm lại bài?").
+        tn.reset();
         clearDraft();
         bridge.retry();
     });
@@ -863,6 +881,8 @@ export function mountQuizTake(CFG, bridge) {
         el.saveHint.textContent = "↺ Đã khôi phục bài làm nháp";
     }
 
+    if (!draft) tn.reset();            // không có bài nháp → bắt đầu lượt mới thì Take note cũng sạch
+    if (CFG.readOnly) tn.lock(); else tn.show();
     if (CFG.readOnly) {
         setSubmitDisabled(true);
         el.saveBtn.disabled = true;
@@ -878,6 +898,7 @@ export function mountQuizTake(CFG, bridge) {
     if (draft) saveDraft(false);
 
     return function dispose() {
+        tn.destroy();
         __off.forEach(function (f) { f(); });
         if (state.timerId) { clearInterval(state.timerId); state.timerId = null; }
         try { stopAlarm(); pauseListen(); } catch (e) { /* bỏ qua */ }

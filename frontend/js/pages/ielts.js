@@ -6,6 +6,7 @@ import { mountIeltsEditor } from '../../legacy/ieltsEditor.js';
 import { mountIeltsTake } from '../../legacy/ieltsTake.js';
 import { uploadAudio, loadAudio, lockAudio } from '../../legacy/ieltsAudio.js';
 import { renderIeltsResult } from '../../legacy/ieltsResult.js';
+import { renderIeltsReview } from '../../legacy/ieltsReview.js';
 
 /* Bài thi IELTS (Listening / Reading / Writing; Speaking đang bảo trì) — chuyển từ bản luyen-thi-cntt-utc-mnha:
    views/admin/ielts-form.pug + public/js/ieltsEditor.js (tạo), views/student/ielts-lesson.pug + ieltsTake.js (làm), ieltsResult.js (kết quả).
@@ -37,10 +38,11 @@ function editorHtml({ isEdit, subjects, submissionCount }) {
         <div class="qf-field"><label for="fMax">Thang điểm cả bài</label>
           <input id="fMax" type="text" inputmode="decimal" autocomplete="off" placeholder="10 hoặc 7/8"><small id="fMaxHint">Điểm cả bài = tổng điểm các kỹ năng quy về thang này (tính bằng phân số chính xác).</small></div>
         <div class="qf-field"><label>⏱ Thời gian làm bài</label>
-          <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:6px">
-            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="radio" name="fTimerMode" value="timed" checked><span>Đếm giờ</span></label>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:6px">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="radio" name="fTimerMode" value="shared" checked><span>Đếm giờ chung cả bài <small>(mặc định)</small></span></label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="radio" name="fTimerMode" value="section"><span>Đếm giờ riêng từng phần (A, B, C…) — nhập số phút ở từng kỹ năng bên dưới</span></label>
             <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="radio" name="fTimerMode" value="untimed"><span>Không đếm giờ</span></label></div>
-          <input id="fDuration" type="number" min="1" max="600" step="1"><small>Thời gian chung cho cả bài. Ở phần Writing đồng hồ tạm dừng cho tới khi kết nối được AI.</small></div>
+          <input id="fDuration" type="number" min="1" max="600" step="1"><small id="fTimerHint">Thời gian chung cho cả bài. Ở phần Writing đồng hồ tạm dừng cho tới khi kết nối được AI.</small></div>
       </div>
       <div class="qf-field"><label for="fDesc">Mô tả / hướng dẫn chung (tuỳ chọn, HTML ngắn)</label><textarea id="fDesc" rows="2"></textarea></div>
       <div class="qf-field"><label>Nạp nhanh</label><div><button type="button" id="btnSample" class="qf-btn">📄 Nạp đề mẫu: Đề cương 1 (PRE-IELTS)</button></div></div>
@@ -103,6 +105,10 @@ function takeHtml(item, view) {
   const secs = view.sections || []; let totalQ = 0;
   secs.forEach((s) => (s.parts || []).forEach((p) => p.groups.forEach((g) => { totalQ += g.questions.length; })));
   const untimed = item.duration === null, duration = untimed ? null : (item.duration || 20);
+  const perSec = !untimed && view.timerMode === 'section';
+  const timedSecs = secs.filter((s) => s.duration);
+  const timeFact = untimed ? '<strong>∞</strong><span>không giới hạn</span>' : perSec ? `<strong>${duration}</strong><span>phút (riêng từng phần)</span>` : `<strong>${duration}</strong><span>phút</span>`;
+  const timeRule = perSec ? `<li>Mỗi phần có đồng hồ RIÊNG (${timedSecs.map((s) => `${esc(String(s.title || s.skill).replace(/^[A-H]\s*[.)]\s*/, ''))}: ${s.duration} phút`).join(' • ')}). Đồng hồ của phần nào chỉ chạy khi bạn đang ở phần đó; hết giờ phần nào thì phần đó bị khoá và tự chuyển sang phần kế tiếp.</li>` : '';
   return `
   <div class="lesson-page">
     <a href="#/" class="ie-back">← Quay lại luyện tập</a>
@@ -110,9 +116,10 @@ function takeHtml(item, view) {
     <div class="ie-start" id="ieStart">
       <img src="${LOGO}" alt="IELTS"><h2>${esc(item.title)}</h2>
       <div class="ie-facts"><div><strong>${secs.length}</strong><span>kỹ năng</span></div><div><strong>${totalQ}</strong><span>mục / câu</span></div>
-        <div>${untimed ? '<strong>∞</strong><span>không giới hạn</span>' : `<strong>${duration}</strong><span>phút</span>`}</div></div>
+        <div>${timeFact}</div></div>
       <ul class="ie-rules">
         <li>Làm lần lượt theo thứ tự các phần: A, B, C… (bấm tab để chuyển phần).</li>
+        ${timeRule}
         <li>Phần nghe: mỗi Part có audio riêng — chỉ nghe tuần tự, không tua.</li>
         <li>Phần Writing: AI chấm như bài tự luận. Đồng hồ TẠM DỪNG khi bạn ở phần Writing cho tới khi kết nối được AI; sang phần Nghe / Đọc thì đồng hồ chạy lại.</li>
         <li>Phần Speaking đang bảo trì, chưa tính vào bài.</li>
@@ -174,8 +181,8 @@ export async function ieltsPracticePage(ctx, id, opts = {}) {
       return { loaded, hasKeys: () => ready().length > 0, provider: () => cur || '', model: () => ((modelEl && modelEl.value) || '').trim() };
     },
     checkAi: async (provider, model) => { const r = await post('/api/ai/test', { provider: provider || undefined, model: model || undefined }, { timeout: 60000 }); return r.result || {}; },
-    submit: async (answers, provider, model, onStatus) => {
-      const body = { answers, startedAt, durationSec: (Date.now() - new Date(startedAt)) / 1000 };
+    submit: async (answers, provider, model, onStatus, notes) => {
+      const body = { answers, startedAt, durationSec: (Date.now() - new Date(startedAt)) / 1000, ...(notes && notes.length ? { notes } : {}) };
       const r = shared ? await put(`/api/shares/${shared}/submissions/${subId}`, body, { retry: true }) : await put(`/api/submissions/${subId}`, { itemType: 'quiz', itemId: id, ...body }, { retry: true });
       let sub = r.submission, aiError = null;
       if (sub.result && sub.result.manualPending > 0) {
@@ -198,11 +205,13 @@ export async function ieltsPracticePage(ctx, id, opts = {}) {
 // ───────────────────────── XEM BÀI ĐÃ NỘP ─────────────────────────
 /** Dùng trong submission.js: kết quả IELTS + nút chấm (lại) Writing bằng AI. */
 export function ieltsView(s, set, aiInfo, { readOnly = false, analysis = [] } = {}) {
-  const box = h('div', { class: 'card ie-result-card' });
   const r = s.result || {};
-  box.append(h('div', { class: 'ie-logo-head' }, h('img', { src: LOGO, alt: 'IELTS', style: 'height:40px' }), h('div', { class: 'ie-titles' }, h('h2', { style: 'margin:0' }, s.title || 'Bài IELTS'), h('p', { class: 'muted', style: 'margin:2px 0 0' }, 'Điểm ' + (s.score == null ? '—' : s.score) + ' / ' + (s.max == null ? '—' : s.max)))));
-  const body = h('div', { class: 'result-body' }); box.append(body);
-  renderIeltsResult(body, { result: r, writingAi: s.writingAi || {}, writingAiErrors: s.writingAiErrors || {} });
+  const full = !!(s.snapshot && s.snapshot.ielts && Array.isArray(s.snapshot.ielts.sections));   // bài nộp có lưu đủ đề → xem lại đủ câu hỏi / đáp án / giải thích
+  const head = h('div', { class: 'ie-logo-head' }, h('img', { src: LOGO, alt: 'IELTS', style: 'height:40px' }), h('div', { class: 'ie-titles' }, h('h2', { style: 'margin:0' }, s.title || 'Bài IELTS'), h('p', { class: 'muted', style: 'margin:2px 0 0' }, 'Điểm ' + (s.score == null ? '—' : s.score) + ' / ' + (s.max == null ? '—' : s.max))));
+  const body = h('div', { class: full ? 'ier-wrap' : 'result-body' });
+  if (full) renderIeltsReview(body, s, { imageUrl });
+  else renderIeltsResult(body, { result: r, writingAi: s.writingAi || {}, writingAiErrors: s.writingAiErrors || {} });
+  let gradeBar = null;
   if (!readOnly && (r.manualPending > 0 || Object.keys(s.writingAi || {}).length)) {
     const providers = ((aiInfo && aiInfo.providers) || []).filter((p) => p.keySet !== false);
     const sel = h('select', null, h('option', { value: '' }, '— Mặc định trong Cài đặt —'), providers.map((p) => h('option', { value: p.id }, p.label || p.name || p.id)));
@@ -211,7 +220,11 @@ export function ieltsView(s, set, aiInfo, { readOnly = false, analysis = [] } = 
       try { const x = await post(`/api/submissions/${s.id}/ai-grade`, { provider: sel.value || undefined }, { timeout: 150000 }); toast('Đã chấm Writing xong', 'ok'); set(x.submission); }
       catch (e) { toast(e.message, 'err', 7000); btn.disabled = false; btn.textContent = '🤖 Chấm lại Writing bằng AI'; }
     } }, r.manualPending > 0 ? '🤖 Chấm Writing bằng AI' : '🤖 Chấm lại Writing bằng AI');
-    box.append(h('div', { class: 'row', style: 'margin-top:14px;align-items:center;gap:10px' }, h('b', null, 'AI:'), sel, btn));
+    gradeBar = h('div', { class: 'row', style: 'margin-top:14px;align-items:center;gap:10px' }, h('b', null, 'AI:'), sel, btn);
   }
+  if (full) {
+    return h('div', { class: 'qr-page ier-page' }, head, body, gradeBar ? h('div', { class: 'qr-card' }, gradeBar) : null, ...analysis.filter(Boolean));
+  }
+  const box = h('div', { class: 'card ie-result-card' }, head, body, gradeBar);
   return h('div', { class: 'stack' }, box, ...analysis.filter(Boolean));
 }

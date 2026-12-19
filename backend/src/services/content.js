@@ -2,7 +2,7 @@
 /** Bài tự luận / trắc nghiệm / bài nộp của TỪNG tài khoản — repo DATA (private, không dọn commit). */
 const { HttpError } = require('../http');
 const { nowIso, isId, mapLimit, randomId } = require('../util');
-const { sanitizeEssay, sanitizeFlashcard, sanitizeQuiz, rawTexts, imageRefs } = require('./validate');
+const { sanitizeEssay, sanitizeFlashcard, sanitizeQuiz, sanitizeNotes, rawTexts, imageRefs } = require('./validate');
 const { suggestEssay } = require('./grading');
 const { grade: gradeParts } = require('./quiz/grade');
 const qcfg = require('./quiz/config');
@@ -129,13 +129,13 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     } else if (type === 'quiz' && item.kind === 'ielts') {
       const answers = ielts.sanitizeAnswers(item.ielts, input.answers);
       const result = ielts.grade(item.ielts, answers, {});
-      sub.answers = answers;
+      sub.answers = answers; const notes = sanitizeNotes(input.notes); if (notes.length) sub.notes = notes;
       Object.assign(sub, { kind: 'ielts', manual: {}, writingAi: {}, writingAiErrors: {}, score: result.score, max: result.maxScore, correctCount: result.correctCount, total: result.totalCount, result, snapshot: { kind: 'ielts', maxScore: item.maxScore, ielts: item.ielts } });
       pct = result.maxScore ? Math.round((result.score / result.maxScore) * 100) : 0;
     } else if (type === 'quiz') {
       const answers = sanitizeAnswers(item, input.answers);
       const result = gradeParts({ maxScore: item.maxScore, parts: item.parts }, answers);
-      sub.answers = answers;
+      sub.answers = answers; const notes = sanitizeNotes(input.notes); if (notes.length) sub.notes = notes;
       Object.assign(sub, { score: result.score, max: result.maxScore, correctCount: result.correctCount, total: result.totalCount, result, snapshot: { maxScore: item.maxScore, parts: item.parts } });
       pct = result.maxScore ? Math.round((result.score / result.maxScore) * 100) : 0;
     } else {
@@ -490,6 +490,8 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     }, { message: `share ${sid}` });
   }
 
+  const noteField = (input) => { const n = sanitizeNotes(input && input.notes); return n.length ? { notes: n } : {}; };
+
   /** Nộp bài chia sẻ: chấm bằng đề của chủ bài, lưu bài nộp vào kho CỦA NGƯỜI LÀM, thêm 1 điểm vào biểu đồ chung. */
   async function submitShared(uid, name, sid, id, input = {}) {
     mustId(id);
@@ -520,12 +522,12 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     } else if (item.kind === 'ielts') {
       const answers = ielts.sanitizeAnswers(item.ielts, input.answers);
       const result = ielts.grade(item.ielts, answers, {});
-      sub = { ...common, type: 'quiz', kind: 'ielts', answers, manual: {}, writingAi: {}, writingAiErrors: {}, score: result.score, max: result.maxScore, correctCount: result.correctCount, total: result.totalCount, result, snapshot: { kind: 'ielts', maxScore: item.maxScore, ielts: item.ielts } };
+      sub = { ...common, type: 'quiz', kind: 'ielts', answers, manual: {}, writingAi: {}, writingAiErrors: {}, score: result.score, max: result.maxScore, correctCount: result.correctCount, total: result.totalCount, result, snapshot: { kind: 'ielts', maxScore: item.maxScore, ielts: item.ielts }, ...noteField(input) };
       pct = result.maxScore ? Math.round((result.score / result.maxScore) * 100) : 0;
     } else {
       const answers = sanitizeAnswers(item, input.answers);
       const result = gradeParts({ maxScore: item.maxScore, parts: item.parts }, answers);
-      sub = { ...common, type: 'quiz', answers, score: result.score, max: result.maxScore, correctCount: result.correctCount, total: result.totalCount, result, snapshot: { maxScore: item.maxScore, parts: item.parts } };
+      sub = { ...common, type: 'quiz', answers, score: result.score, max: result.maxScore, correctCount: result.correctCount, total: result.totalCount, result, snapshot: { maxScore: item.maxScore, parts: item.parts }, ...noteField(input) };
       pct = result.maxScore ? Math.round((result.score / result.maxScore) * 100) : 0;
     }
     if (Buffer.byteLength(JSON.stringify(sub)) > 950 * 1024) throw new HttpError(413, 'Bài nộp quá lớn', 'TOO_LARGE');
@@ -609,7 +611,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     if (!r || !isId(r.uid)) throw new HttpError(404, 'Không tìm thấy bài nộp', 'NOT_FOUND');
     const sub = await getSubmission(r.uid, id);
     if (sub.shareId !== sid && sub.inShare !== sid) throw new HttpError(404, 'Không tìm thấy bài nộp', 'NOT_FOUND');
-    const { ai, aiGrades, aiAnalyses, note, selfScore, suggestion, ownerId, ...rest } = sub;
+    const { ai, aiGrades, aiAnalyses, note, notes, selfScore, suggestion, ownerId, ...rest } = sub;   // notes = Take note riêng của người làm → không đưa cho chủ bài
     const pub = (a) => ({ id: a.id, score: a.score, feedback: a.feedback, strengths: a.strengths || [], weaknesses: a.weaknesses || [], model: a.model, keyName: a.keyName || '', at: a.at });
     const aiPub = ai ? pub(ai) : null;
     const gradesPub = (Array.isArray(aiGrades) && aiGrades.length ? aiGrades : (ai ? [ai] : [])).map(pub);

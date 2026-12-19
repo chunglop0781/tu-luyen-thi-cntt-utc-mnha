@@ -172,7 +172,7 @@ export function mountIeltsEditor(root, D, host) {
     }
 
     // ---------- dựng giao diện ----------
-    function rerender() { render(); updateLive(); }
+    function rerender() { render(); updateLive(); if (root.querySelector('#fDuration')) syncTimer(); }
     function render() {
         var box = $('ieSections'); box.textContent = ''; liveEls = [];
         S.sections.forEach(function (s, si) { box.appendChild(sectionEl(s, si)); });
@@ -187,6 +187,11 @@ export function mountIeltsEditor(root, D, host) {
             live.className = 'ie-live' + (m ? '' : ' bad');
             live.textContent = !m ? '⚠ điểm không hợp lệ' : (F.isZero(r.total) ? 'Chưa có câu' : 'Tổng ' + F.show(r.total) + ' điểm thô → mỗi 1 điểm thô = ' + F.show(F.div(m, r.total)) + ' điểm');
         }); hd.appendChild(live);
+        if (s.skill !== 'speaking') {      // Speaking đang bảo trì → không có đồng hồ riêng
+            var du = txt(s, 'duration', 'phút', 'number'); du.min = 1; du.max = 600; du.step = 1; du.style.width = '84px'; du.className = 'ie-secdur'; du.disabled = timerMode() !== 'section';
+            du.title = 'Chỉ nhập được khi chọn “Đếm giờ riêng từng phần”';
+            var dl = field('⏱ Thời gian riêng (phút)', du); dl.className = 'ie-secdur-f'; hd.appendChild(dl);
+        }
         var sp = h('span'); sp.style.flex = '1'; hd.appendChild(sp); hd.appendChild(tools(S.sections, si, 'kỹ năng này'));
         el.appendChild(hd);
         var body = h('div', 'ie-body');
@@ -349,7 +354,17 @@ export function mountIeltsEditor(root, D, host) {
         if (!list || !list.length) { b.hidden = true; return; }
         b.hidden = false; var ul = h('ul'); list.slice(0, 60).forEach(function (e) { ul.appendChild(h('li', '', typeof e === 'string' ? e : e.msg)); }); b.appendChild(ul); b.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-    function isUntimed() { var r = root.querySelector('input[name="fTimerMode"]:checked'); return !!r && r.value === 'untimed'; }
+    function timerMode() { var r = root.querySelector('input[name="fTimerMode"]:checked'); return r ? r.value : 'shared'; }
+    function isUntimed() { return timerMode() === 'untimed'; }
+    /** Chung → chỉ ô thời gian chung được nhập; Riêng → chỉ các ô thời gian của từng kỹ năng; Không đếm giờ → khoá hết. */
+    function syncTimer() {
+        var m = timerMode();
+        $('fDuration').disabled = m !== 'shared';
+        root.querySelectorAll('.ie-secdur').forEach(function (i) { i.disabled = m !== 'section'; });
+        var hint = $('fTimerHint');
+        if (hint) hint.textContent = m === 'shared' ? 'Thời gian chung cho cả bài (không đặt được thời gian riêng từng phần). Ở phần Writing đồng hồ tạm dừng cho tới khi kết nối được AI.'
+            : m === 'section' ? 'Mỗi kỹ năng có đồng hồ riêng — nhập số phút ở ô “Thời gian riêng” trong từng kỹ năng A, B, C… (không dùng thời gian chung).' : 'Bài không giới hạn thời gian.';
+    }
     var saving = false;
     $('btnSave').onclick = function () {
         if (saving) return; $('ieOk').hidden = true;
@@ -359,13 +374,21 @@ export function mountIeltsEditor(root, D, host) {
         if (!S.sections.length) errs.push('Cần ít nhất 1 kỹ năng.');
         if (!F.parse($('fMax').value)) errs.push('Thang điểm cả bài không hợp lệ (vd 10, 6.788, 7/8).');
         S.sections.forEach(function (s, i) { if (!F.parse(s.maxScore)) errs.push('Kỹ năng ' + (i + 1) + ': điểm tối đa không hợp lệ.'); });
+        var mode = timerMode(), secTotal = 0;
+        if (mode === 'section') S.sections.forEach(function (s, i) {
+            if (s.skill === 'speaking') return;
+            var d = Number(s.duration);
+            if (!(Number.isInteger(d) && d >= 1 && d <= 600)) errs.push('Kỹ năng ' + String.fromCharCode(65 + i) + ': nhập thời gian riêng (số phút nguyên 1–600) hoặc chuyển sang “Đếm giờ chung”.'); else secTotal += d;
+        });
         if (errs.length) { showErr(errs); return; }
         showErr([]); saving = true; var old = this.textContent; this.disabled = true; this.textContent = 'Đang lưu…'; var me = this;
         var body = {
             kind: 'ielts', subject: $('fSubject').value.trim(), title: $('fTitle').value.trim(),
-            maxScore: $('fMax').value.trim(), duration: isUntimed() ? null : Number($('fDuration').value) || 60,
+            maxScore: $('fMax').value.trim(), timerMode: mode,
+            duration: mode === 'untimed' ? null : mode === 'section' ? secTotal : Number($('fDuration').value) || 60,
             contentHtml: $('fDesc').value, sections: clean()
         };
+        if (mode !== 'section') body.sections.forEach(function (s) { delete s.duration; });
         host.save(body)
             .then(function () {
                 dirty = false; var o = $('ieOk'); o.hidden = false; o.textContent = '✓ Đã lưu bài IELTS.'; setTimeout(function () { host.done(); }, 700);
@@ -409,9 +432,14 @@ export function mountIeltsEditor(root, D, host) {
         }).catch(function (e) { alert('Không nạp được đề mẫu: ' + e.message); });
     };
     $('fMax').addEventListener('input', updateLive);
-    root.querySelectorAll('input[name="fTimerMode"]').forEach(function (r) { r.onchange = function () { $('fDuration').disabled = isUntimed(); }; });
+    root.querySelectorAll('input[name="fTimerMode"]').forEach(function (r) { r.onchange = function () { dirty = true; syncTimer(); }; });
     $('fSubject').value = D.subject || '';
-    $('fTitle').value = D.title || ''; $('fDuration').value = D.duration || 60; if (D.duration === null) { var ur = root.querySelector('input[name="fTimerMode"][value="untimed"]'); if (ur) ur.checked = true; $('fDuration').disabled = true; } $('fDesc').value = D.contentHtml || '';
+    $('fTitle').value = D.title || ''; $('fDuration').value = D.duration || 60; $('fDesc').value = D.contentHtml || '';
+    (function () {      // chế độ giờ đã lưu: không đếm giờ / riêng từng phần / chung (mặc định, cả bài cũ chưa có timerMode)
+        var m = D.duration === null ? 'untimed' : (D.quiz && D.quiz.timerMode === 'section' ? 'section' : 'shared');
+        var r = root.querySelector('input[name="fTimerMode"][value="' + m + '"]'); if (r) r.checked = true;
+        if (m === 'section') $('fDuration').value = 60;
+    })();
     var q0 = D.quiz;
     $('fMax').value = (q0 && q0.maxScore) || '10';
     S.sections = q0 ? norm(q0.sections) : [];

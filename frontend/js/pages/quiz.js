@@ -525,8 +525,8 @@ export async function quizPracticePage(ctx, id, opts = {}) {
   const subId = (() => { const k = 'utc.quizsub.' + id; let v = localStorage.getItem(k); if (!v || !draftRaw) { v = newId(); localStorage.setItem(k, v); } return v; })();
   const startedAt = new Date().toISOString();
   const bridge = {
-    submit: async (answers) => {
-      const body = { answers, startedAt, durationSec: (Date.now() - new Date(startedAt)) / 1000 };
+    submit: async (answers, notes) => {
+      const body = { answers, startedAt, durationSec: (Date.now() - new Date(startedAt)) / 1000, ...(notes && notes.length ? { notes } : {}) };
       const r = shared ? await put(`/api/shares/${shared}/submissions/${subId}`, body, { retry: true }) : await put(`/api/submissions/${subId}`, { itemType: 'quiz', itemId: id, ...body }, { retry: true });
       const sub = r.submission; const expl = {};
       for (const k of ['mcq', 'tf', 'fill']) for (const q of ((sub.snapshot.parts[k] || {}).questions || [])) { expl[q.id] = q.explanationHtml || null; (q.statements || []).forEach((st) => { expl[st.id] = st.explanationHtml || null; }); }

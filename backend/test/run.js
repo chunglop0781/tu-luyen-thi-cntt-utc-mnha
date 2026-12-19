@@ -246,9 +246,14 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
   });
   await t('nộp trắc nghiệm 3 phần → chấm (mcq/đúng-sai theo ý/điền có sai số), lưu, idempotent', async () => {
     const answers = { 'mcq-1': ['B'], 'mcq-2': ['A'], 'tf-1-a': true, 'tf-1-b': true, 'fill-1': ' 2,51 ', 'fill-2': 'smtp', 'hack': 1 };
-    const sid = rid(); const body = { itemType: 'quiz', itemId: quizId, answers, durationSec: 33 };
+    const notes = [{ id: 'n1', ctx: 'c:x', label: 'Dữ kiện câu 1', quote: 'TCP là gì', start: 4, end: 13, color: 'g', text: 'nhớ: tin cậy' }, { ctx: 'q:mcq-1', quote: '', text: 'ghi chú tự do' }, { quote: '', text: '   ' }, 'rác', { quote: 'x'.repeat(900), color: 'zzz', start: -5, end: 'abc' }];
+    const sid = rid(); const body = { itemType: 'quiz', itemId: quizId, answers, durationSec: 33, notes };
     const r = await call('PUT', `/api/submissions/${sid}`, { token: A.accessToken, body }); assert.equal(r.status, 200, JSON.stringify(r.json));
     const sub = r.json.submission; assert.ok(!('hack' in sub.answers));
+    // Take note: lọc mục rỗng / sai kiểu, cắt độ dài, màu lạ → vàng; lưu cùng bài nộp và đọc lại được
+    assert.equal(sub.notes.length, 3); assert.equal(sub.notes[0].quote, 'TCP là gì'); assert.equal(sub.notes[0].color, 'g'); assert.equal(sub.notes[0].start, 4); assert.equal(sub.notes[0].text, 'nhớ: tin cậy');
+    assert.equal(sub.notes[1].quote, ''); assert.equal(sub.notes[1].text, 'ghi chú tự do'); assert.equal(sub.notes[2].quote.length, 600); assert.equal(sub.notes[2].color, 'y'); assert.equal(sub.notes[2].start, 0); assert.ok(sub.notes[2].id);
+    assert.equal((await call('GET', `/api/submissions/${sid}`, { token: A.accessToken })).json.submission.notes[1].text, 'ghi chú tự do');
     // mcq-1 đúng, mcq-2 thiếu C → sai, tf: 1/2 ý → 0.5, fill-1 trong sai số 0.01 → đúng, fill-2 đúng (không phân biệt hoa/thường) ⇒ 1+0+0.5+1+1 = 3.5/5
     assert.equal(sub.result.earnedPoints, 3.5); assert.equal(sub.result.totalPoints, 5); assert.equal(sub.score, 7); assert.equal(sub.max, 10); assert.equal(sub.correctCount, 4); assert.equal(sub.total, 6);
     assert.equal(sub.result.parts.tf.correct, 1); assert.ok(sub.snapshot.parts.mcq.questions[0].correct);
@@ -1136,6 +1141,36 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     assert.ok(!problems(config(env)).some((x) => /trùng/.test(x)));
   });
 
+  await t('IELTS: đếm giờ chung (mặc định) / riêng từng phần (không dùng chung) / không đếm giờ; bài nộp lưu đủ đề để xem lại', async () => {
+    const U = await reg('ieltstimer'); const T = U.accessToken;
+    const mk = (extra = {}, d1, d2) => ({ kind: 'ielts', title: 'Timer', subject: 'IELTS', maxScore: '10', ...extra, sections: [
+      { skill: 'reading', title: 'A. READING', maxScore: '10', ...(d1 === undefined ? {} : { duration: d1 }), parts: [{ title: 'Passage 1', passage: '<p>x</p>', groups: [{ type: 'tfng', variant: 'tfng', ppq: '1', questions: [{ text: 'a', correct: 'TRUE', explanation: 'vì x' }] }] }] },
+      { skill: 'writing', title: 'B. WRITING', maxScore: '10', ...(d2 === undefined ? {} : { duration: d2 }), parts: [{ title: 'Task 1', groups: [{ type: 'writing', questions: [{ prompt: '<p>Write</p>', minWords: 10 }] }] }] }] });
+    // riêng từng phần: tổng phút = duration cả bài; mỗi kỹ năng giữ đồng hồ riêng
+    const a = rid(), ra = await call('PUT', `/api/quizzes/${a}`, { token: T, body: mk({ timerMode: 'section', duration: 70 }, 30, 40) });
+    assert.equal(ra.status, 200, JSON.stringify(ra.json)); assert.equal(ra.json.item.duration, 70);
+    const ga = (await call('GET', `/api/quizzes/${a}`, { token: T })).json.item;
+    assert.equal(ga.view.timerMode, 'section'); assert.equal(ga.view.sections[0].duration, 30); assert.equal(ga.view.sections[1].duration, 40);
+    assert.equal(ga.editable.timerMode, 'section'); assert.equal(ga.editable.sections[1].duration, 40);
+    // thiếu thời gian của một kỹ năng khi chọn riêng → lỗi, không lưu
+    const bad = await call('PUT', `/api/quizzes/${rid()}`, { token: T, body: mk({ timerMode: 'section', duration: 30 }, 30, undefined) }); assert.equal(bad.status, 400);
+    const bad2 = await call('PUT', `/api/quizzes/${rid()}`, { token: T, body: mk({ timerMode: 'section', duration: 30 }, 0, 30) }); assert.equal(bad2.status, 400);
+    // chung (mặc định, cả khi gửi kèm thời gian riêng): bỏ thời gian riêng
+    const b = rid(), rb = await call('PUT', `/api/quizzes/${b}`, { token: T, body: mk({ duration: 60 }, 30, 40) }); assert.equal(rb.status, 200, JSON.stringify(rb.json));
+    const gb = (await call('GET', `/api/quizzes/${b}`, { token: T })).json.item;
+    assert.equal(gb.duration, 60); assert.equal(gb.view.timerMode, 'shared'); assert.equal(gb.view.sections[0].duration, null); assert.equal(gb.view.sections[1].duration, null);
+    // không đếm giờ
+    const c = rid(), rc = await call('PUT', `/api/quizzes/${c}`, { token: T, body: mk({ timerMode: 'untimed', duration: null }, 30, 40) }); assert.equal(rc.status, 200, JSON.stringify(rc.json));
+    const gc = (await call('GET', `/api/quizzes/${c}`, { token: T })).json.item; assert.equal(gc.duration, null); assert.equal(gc.view.timerMode, 'shared');
+    // bài nộp lưu snapshot đủ đề + đáp án đúng + giải thích để trang xem lại hiện đủ
+    const q0 = ga.view.sections[0].parts[0].groups[0].questions[0];
+    const sid = rid(), sb = await call('PUT', `/api/submissions/${sid}`, { token: T, body: { itemType: 'quiz', itemId: a, answers: { [q0.id]: 'FALSE' }, durationSec: 12 } }); assert.equal(sb.status, 200, JSON.stringify(sb.json));
+    const sub = (await call('GET', `/api/submissions/${sid}`, { token: T })).json.submission;
+    assert.equal(sub.snapshot.ielts.timerMode, 'section'); assert.equal(sub.snapshot.ielts.sections[0].parts[0].groups[0].questions[0].correct, 'TRUE');
+    assert.ok(sub.snapshot.ielts.sections[0].parts[0].groups[0].questions[0].explanationHtml.includes('vì x'));
+    const it = sub.result.items.find((x) => x.id === q0.id); assert.equal(it.correct, false); assert.equal(it.studentAnswer, 'FALSE'); assert.equal(it.correctAnswer, 'TRUE');
+  });
+
   await t('IELTS: audio mã hoá theo khung, lưu đề, làm bài, AI chấm Writing (phân số), Speaking bảo trì, không chia sẻ, xoá bài xoá audio', async () => {
     const fs = require('fs'), path = require('path');
     const U = await reg('ieltsowner'); const T = U.accessToken;     // tài khoản riêng: hạn mức AI/giờ của A đã dùng hết ở các ca trước
@@ -1198,10 +1233,12 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     assert.equal((await call('GET', `/api/shares/${sid2}/ielts-audio/${u1.json.frame.id}`, { token: B.accessToken })).buf.compare(f1), 0);
     assert.equal((await call('GET', `/api/shares/${sid2}/ielts-audio/0.${'a'.repeat(16)}`, { token: B.accessToken })).status, 404);
     const bsid = rid();
-    const bs = await call('PUT', `/api/shares/${sid2}/submissions/${bsid}`, { token: B.accessToken, body: { answers: { [rd[0].id]: 'portion size', [wq.id]: 'My jacket is nice. '.repeat(10) } } });
+    const bs = await call('PUT', `/api/shares/${sid2}/submissions/${bsid}`, { token: B.accessToken, body: { answers: { [rd[0].id]: 'portion size', [wq.id]: 'My jacket is nice. '.repeat(10) }, notes: [{ ctx: 'p:r:0', label: 'Reading · Passage 1', quote: 'portion', start: 0, end: 7, text: 'từ khoá' }] } });
     assert.equal(bs.status, 200, JSON.stringify(bs.json)); assert.equal(bs.json.submission.kind, 'ielts'); assert.equal(bs.json.submission.result.manualPending, 1);
     const hist = await call('GET', `/api/shares/${sid2}/history`, { token: T }); assert.ok(JSON.stringify(hist.json).includes(bsid));
     const own = await call('GET', `/api/shares/${sid2}/submissions/${bsid}`, { token: T }); assert.equal(own.status, 200); assert.equal(own.json.submission.kind, 'ielts');
+    assert.ok(!('notes' in own.json.submission), 'Take note là riêng tư — chủ bài không thấy');
+    assert.equal((await call('GET', `/api/submissions/${bsid}`, { token: B.accessToken })).json.submission.notes[0].text, 'từ khoá', 'người làm đọc lại được Take note của mình');
     // xoá bài → xoá luôn khung audio
     assert.equal((await call('DELETE', `/api/quizzes/${iid}`, { token: T })).status, 200);
     await new Promise((ok) => setTimeout(ok, 300));

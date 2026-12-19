@@ -113,8 +113,12 @@ function sanitizeIelts(input) {
   const built = ielts.build(input);
   if (built.errors) fail(built.errors);
   const untimed = input.timerMode === 'untimed' || input.duration === null || input.duration === 'null';
-  const d = toNum(input.duration, NaN);
-  if (!untimed && !(Number.isInteger(d) && d >= 1 && d <= 600)) throw bad('Thời gian làm bài phải là số phút nguyên từ 1 đến 600 (hoặc chọn “Không đếm giờ”).');
+  // Chọn thời gian RIÊNG từng phần: duration của cả bài = tổng phút các kỹ năng (để hiện ở danh sách); đồng hồ thật chạy theo từng kỹ năng.
+  const perSection = !untimed && built.quiz.timerMode === 'section';
+  const d = perSection ? built.quiz.sections.reduce((n, x) => n + (x.duration || 0), 0) : toNum(input.duration, NaN);
+  if (perSection) { if (!(d >= 1 && d <= 1200)) throw bad('Tổng thời gian các phần phải từ 1 đến 1200 phút.'); }
+  else if (!untimed && !(Number.isInteger(d) && d >= 1 && d <= 600)) throw bad('Thời gian làm bài phải là số phút nguyên từ 1 đến 600 (hoặc chọn “Không đếm giờ”).');
+  if (untimed) { built.quiz.timerMode = 'shared'; built.quiz.sections.forEach((x) => { delete x.duration; }); }
   const contentHtml = sanitizeExplanationHtml(clampStr(input.contentHtml, 20000), { maxLength: 20000 });
   const ids = new Set(); for (const m of JSON.stringify(built.quiz).matchAll(/"(\d{1,3}\.[a-f0-9]{16,32})"/g)) ids.add(m[1]);   // ảnh + khung audio mã hoá → xoá kèm khi xoá bài
   return { ...base, kind: 'ielts', promptId: input.promptId || null, contentHtml, duration: untimed ? null : d, shuffle: false,
@@ -177,4 +181,23 @@ function parseQuizText(text) {
   return qs.map((q) => ({ ...q, correct: [...new Set(q.correct)], multiple: q.correct.length > 1 }));
 }
 
-module.exports = { sanitizeEssay, sanitizeFlashcard, sanitizeQuiz, previewQuiz, rawTexts, buildQuiz, parseQuizText, imageRefs, IMG_TOKEN, bad, isId };
+/** Take note của người làm (trắc nghiệm + IELTS): mảng ghi chú / vùng highlight trong bài đọc, câu hỏi. Lọc kiểu + cắt độ dài, tối đa 80 mục / ~60KB. */
+const NOTE_COLORS = ['y', 'g', 'p', 'b'];
+function sanitizeNotes(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = []; let bytes = 0;
+  for (const n of raw.slice(0, 80)) {
+    if (!n || typeof n !== 'object') continue;
+    const quote = String(n.quote == null ? '' : n.quote).slice(0, 600), text = String(n.text == null ? '' : n.text).slice(0, 2000);
+    if (!quote.trim() && !text.trim()) continue;
+    const ni = (v) => { const x = Math.floor(Number(v)); return Number.isFinite(x) && x >= 0 && x < 1e6 ? x : 0; };
+    const item = { id: clampStr(n.id, 40) || randomId(), ctx: clampStr(n.ctx, 80), label: clampStr(n.label, 160), quote, start: ni(n.start), end: ni(n.end),
+      color: NOTE_COLORS.includes(n.color) ? n.color : 'y', text, at: clampStr(n.at, 40) };
+    if (!quote) { item.start = 0; item.end = 0; }
+    bytes += Buffer.byteLength(JSON.stringify(item)); if (bytes > 60 * 1024) break;
+    out.push(item);
+  }
+  return out;
+}
+
+module.exports = { sanitizeNotes, sanitizeEssay, sanitizeFlashcard, sanitizeQuiz, previewQuiz, rawTexts, buildQuiz, parseQuizText, imageRefs, IMG_TOKEN, bad, isId };

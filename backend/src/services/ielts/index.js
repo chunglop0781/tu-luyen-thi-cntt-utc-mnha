@@ -241,6 +241,8 @@ function build(body) {
 
     const used = new Set();
     let totalQuestions = 0;
+    // Thời gian: 'shared' (mặc định, 1 đồng hồ chung cả bài) | 'section' (mỗi kỹ năng A/B/C… một đồng hồ riêng, KHÔNG dùng chung).
+    const sectionTimer = src.timerMode === 'section';
     const sections = secList.map((s, si) => {
         const skill = SKILLS.includes(s && s.skill) ? s.skill : null;
         const secAt = 'Kỹ năng ' + (si + 1);
@@ -250,6 +252,11 @@ function build(body) {
             id: cleanId(s.id, used, 's'), skill, title: T1(s.title, LIMITS.TITLE) || info.label,
             maxScore: fracStr(s.maxScore, DEFAULT_SKILL_MAX), instructionsHtml: H(s.instructionsHtml || s.instructions, 3000), parts: [],
         };
+        if (sectionTimer && !MAINTENANCE_SKILLS.includes(skill)) {
+            const d = Number(s.duration);
+            if (Number.isInteger(d) && d >= 1 && d <= 600) sec.duration = d;
+            else err(sec.title + ': chọn thời gian riêng thì phải nhập số phút nguyên từ 1 đến 600 cho kỹ năng này.');
+        }
         const partList = Array.isArray(s.parts) ? s.parts.slice(0, LIMITS.PARTS) : [];
         if (!partList.length) err(sec.title + ': cần ít nhất 1 ' + info.partLabel + '.');
         partList.forEach((p, pi) => {
@@ -290,7 +297,7 @@ function build(body) {
     const sumMax = F.sum(sections.map((s) => F.parse(s.maxScore)));
     const wanted = F.parse(src.maxScore);
     const maxScore = wanted && !F.isNeg(wanted) && !F.isZero(wanted) ? wanted : sumMax;
-    const quiz = { version: 2, kind: 'ielts', maxScore: F.str(maxScore), sections };
+    const quiz = { version: 2, kind: 'ielts', maxScore: F.str(maxScore), timerMode: sectionTimer ? 'section' : 'shared', sections };
     return { quiz, counts: countsOf(quiz) };
 }
 
@@ -329,9 +336,9 @@ function countsOf(quiz) {
 // ---------- đưa xuống sinh viên (ALLOWLIST: không có correct / answers / explanation / transcript) ----------
 function toStudentView(quiz) {
     const num = numbering(quiz);
-    const out = { kind: 'ielts', maxScore: quiz.maxScore, sections: [] };
+    const out = { kind: 'ielts', maxScore: quiz.maxScore, timerMode: quiz.timerMode === 'section' ? 'section' : 'shared', sections: [] };
     for (const sec of quiz.sections) {
-        const s = { id: sec.id, skill: sec.skill, title: sec.title, maxScore: sec.maxScore, instructionsHtml: H(sec.instructionsHtml, 3000), parts: [] };
+        const s = { id: sec.id, skill: sec.skill, title: sec.title, maxScore: sec.maxScore, duration: sec.duration || null, instructionsHtml: H(sec.instructionsHtml, 3000), parts: [] };
         if (MAINTENANCE_SKILLS.includes(sec.skill)) { s.maintenance = true; s.instructionsHtml = ''; out.sections.push(s); continue; }
         for (const p of sec.parts) {
             const part = {
