@@ -449,20 +449,26 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     return { share: { id: sid, itemId: doc.itemId, type: shareType(doc), title: item.title, subject: item.subject, isOwner, enabled: doc.enabled !== false, createdAt: doc.createdAt }, item: studentItem(item) };
   }
 
-  /** Ảnh trong đề chia sẻ: chỉ trả ảnh thực sự nằm trong đề, giải mã bằng khoá của chủ bài. */
+  /** Ảnh trong đề chia sẻ: chỉ trả BẢN MÃ của ảnh thực sự nằm trong đề; trình duyệt giải mã bằng khoá của chủ bài (sharedKey). */
   async function sharedImage(uid, sid, imageId) {
     const { doc } = await loadShare(sid, uid);
     const item = await sharedItem(doc);
     if (!(item.images || []).includes(imageId)) throw new HttpError(404, 'Không có ảnh', 'NOT_FOUND');
-    return images.download(doc.ownerId, imageId);
+    return images.fetchEnc(doc.ownerId, imageId);
   }
 
-  /** Audio IELTS trong đề chia sẻ: chỉ khung thật sự nằm trong đề, giải mã bằng khoá của chủ bài. */
+  /** Audio IELTS trong đề chia sẻ: chỉ trả BẢN MÃ của khung thật sự nằm trong đề. */
   async function sharedAudio(uid, sid, frameId) {
     const { doc } = await loadShare(sid, uid);
     const item = await sharedItem(doc);
     if (item.kind !== 'ielts' || !(item.images || []).includes(frameId)) throw new HttpError(404, 'Không có audio', 'NOT_FOUND');
-    return images.downloadBlob(doc.ownerId, frameId);
+    return images.fetchEnc(doc.ownerId, frameId);
+  }
+
+  /** Khoá giải mã ảnh/audio của đề chia sẻ (khoá chủ bài). Chỉ người đã qua loadShare (đăng nhập + đề đang bật) mới nhận. */
+  async function sharedKey(uid, sid) {
+    const { doc } = await loadShare(sid, uid);
+    return images.keyOf(doc.ownerId);
   }
 
   async function recordResult(sid, entry) {
@@ -835,7 +841,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     return { exportedAt: nowIso(), items: items.filter(Boolean), submissions: subs.filter(Boolean), prompts: await prompts.list(uid).catch(() => []) };
   }
 
-  return { setKeyShare, previewKeyShare, acceptKeyShare, prompts, overview, shareIdOf, getItem, putItem, deleteItem, submit, getSubmission, listSubmissions, selfGrade, aiGrade, aiAnalyze, deleteSubmission, readVault, writeVault, resolveAi, testAi, aiProviders, saveProvider, deleteProvider, reindex, exportAll, imageRefs, createShare, resolveShare, setShareEnabled, getShared, sharedImage, sharedAudio, submitShared, sharedHistory, sharedSubmission, joinOwnShare };
+  return { setKeyShare, previewKeyShare, acceptKeyShare, prompts, overview, shareIdOf, getItem, putItem, deleteItem, submit, getSubmission, listSubmissions, selfGrade, aiGrade, aiAnalyze, deleteSubmission, readVault, writeVault, resolveAi, testAi, aiProviders, saveProvider, deleteProvider, reindex, exportAll, imageRefs, createShare, resolveShare, setShareEnabled, getShared, sharedImage, sharedAudio, sharedKey, submitShared, sharedHistory, sharedSubmission, joinOwnShare };
 }
 
 module.exports = { createContent };

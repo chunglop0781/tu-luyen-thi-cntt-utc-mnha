@@ -223,11 +223,10 @@ function createApp({ env = process.env, fetchImpl, aiFetch, mailer: mailerImpl, 
     const a = authed(ctx); const u = await auth.me(a);
     return { ok: true, submission: await content.submitShared(a.sub, u.displayName || u.username, ctx.params.sid, ctx.params.id, ctx.body) };
   });
-  router.get('/api/shares/:sid/ielts-audio/:id', async (ctx) => ({ binary: await content.sharedAudio(authed(ctx).sub, ctx.params.sid, ctx.params.id), mime: 'application/octet-stream' }));
-  router.get('/api/shares/:sid/images/:id', async (ctx) => {
-    const r = await content.sharedImage(authed(ctx).sub, ctx.params.sid, ctx.params.id);
-    return { binary: r.data, mime: r.mime };
-  });
+  // Ảnh / audio của đề chia sẻ: server chỉ đưa BẢN MÃ + khoá chủ bài; trình duyệt tự giải mã (Web Crypto).
+  router.get('/api/shares/:sid/key', async (ctx) => ({ ok: true, ...(await content.sharedKey(authed(ctx).sub, ctx.params.sid)) }));
+  router.get('/api/shares/:sid/ielts-audio/:id/enc', async (ctx) => ({ binary: await content.sharedAudio(authed(ctx).sub, ctx.params.sid, ctx.params.id), mime: 'application/octet-stream' }));
+  router.get('/api/shares/:sid/images/:id/enc', async (ctx) => ({ binary: await content.sharedImage(authed(ctx).sub, ctx.params.sid, ctx.params.id), mime: 'application/octet-stream' }));
 
   // ── Audio IELTS: từng khung ≤ 2MB, mã hoá bằng khoá riêng của tài khoản (như ảnh). Trình duyệt tải về từng khung → ghép → phát ──
   router.post('/api/ielts-audio', async (ctx) => {
@@ -235,7 +234,7 @@ function createApp({ env = process.env, fetchImpl, aiFetch, mailer: mailerImpl, 
     const r = await images.uploadBlob(a.sub, ctx.raw);
     return { ok: true, frame: r };
   }, { rawLimit: 3 * 1024 * 1024, status: 201 });
-  router.get('/api/ielts-audio/:id', async (ctx) => ({ binary: await images.downloadBlob(authed(ctx).sub, ctx.params.id), mime: 'application/octet-stream' }));
+  router.get('/api/ielts-audio/:id/enc', async (ctx) => ({ binary: await images.fetchEnc(authed(ctx).sub, ctx.params.id), mime: 'application/octet-stream' }));
 
   // ── Ảnh (body nhị phân, không JSON) ──
   router.post('/api/images', async (ctx) => {
@@ -250,10 +249,9 @@ function createApp({ env = process.env, fetchImpl, aiFetch, mailer: mailerImpl, 
     return { ok: true, ...(await images.directInit(a.sub, ctx.body)) };
   });
   router.post('/api/images/direct-done', async (ctx) => ({ ok: true, image: await images.directDone(authed(ctx).sub, ctx.body.ticket) }), { status: 201 });
-  router.get('/api/images/:id', async (ctx) => {
-    const r = await images.download(authed(ctx).sub, ctx.params.id);
-    return { binary: r.data, mime: r.mime };
-  });
+  // Giải mã nằm ở TRÌNH DUYỆT: server chỉ trả bản mã + khoá riêng của chính tài khoản.
+  router.get('/api/image-key', async (ctx) => ({ ok: true, ...images.keyOf(authed(ctx).sub) }));
+  router.get('/api/images/:id/enc', async (ctx) => ({ binary: await images.fetchEnc(authed(ctx).sub, ctx.params.id), mime: 'application/octet-stream' }));
   router.delete('/api/images/:id', async (ctx) => ({ ok: true, removed: await images.remove(authed(ctx).sub, ctx.params.id) }));
 
   // ── Webhook GitHub (thân thô để kiểm tra HMAC) ──

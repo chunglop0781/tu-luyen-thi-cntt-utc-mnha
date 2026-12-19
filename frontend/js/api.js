@@ -117,21 +117,50 @@ export async function ping(onSlow) {
   try { return await fetchJson('GET', '/api/health', undefined, {}, 40000); } finally { clearTimeout(t); }
 }
 
-// ── ảnh: <img> không gửi được header Authorization → tải bằng fetch rồi tạo blob URL ──
-// Đang xem bài được chia sẻ (đề / bài nộp của đề đó) → imageCtx.share = shareId: ảnh tải qua /api/shares/:id/images/:imgId (khoá giải mã của chủ bài).
+// ── ảnh / audio: server chỉ đưa BẢN MÃ + khoá; TRÌNH DUYỆT tự giải mã bằng Web Crypto (AES-256-GCM, AAD = uid) ──
+// <img> không gửi được header Authorization → tải bản mã bằng fetch, giải mã, tạo blob URL.
+// Đang xem bài được chia sẻ (đề / bài nộp của đề đó) → imageCtx.share = shareId: bản mã + khoá lấy qua /api/shares/:id/… (khoá của chủ bài).
 export const imageCtx = { share: null };
 const blobCache = new Map();
+const keyCache = new Map();   // 'me' | shareId → Promise<{ uid, key: CryptoKey }>
+let cacheUid = null;
+on('auth', () => {   // đổi / đăng xuất tài khoản → bỏ khoá + ảnh đã giải mã của người trước (refresh token cùng tài khoản thì giữ)
+  const u = (session.get() || {}).user, id = u ? u.id : null;
+  if (id !== cacheUid) { cacheUid = id; blobCache.clear(); keyCache.clear(); }
+});
+
+function getKey(share) {
+  const ck = share || 'me';
+  if (!keyCache.has(ck)) {
+    keyCache.set(ck, (async () => {
+      if (!(window.crypto && crypto.subtle)) throw new Error('Trình duyệt không hỗ trợ giải mã (cần HTTPS).');
+      const j = await api('GET', share ? `/api/shares/${share}/key` : '/api/image-key', { timeout: 30000 });
+      return { uid: j.uid, key: await crypto.subtle.importKey('raw', b64ToBytes(j.key), 'AES-GCM', false, ['decrypt']) };
+    })().catch((e) => { keyCache.delete(ck); throw e; }));
+  }
+  return keyCache.get(ck);
+}
+
+/** Tải 1 file mã hoá (kind: 'images' | 'ielts-audio') rồi giải mã ngay trong trình duyệt → { mime, data: Uint8Array }. Audio: mime rỗng. */
+export async function fetchDecrypted(id, share = null, kind = 'images') {
+  const res = await api('GET', share ? `/api/shares/${share}/${kind}/${id}/enc` : `/api/${kind}/${id}/enc`, { binary: true, timeout: 60000 });
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.length < 33 || String.fromCharCode(buf[0], buf[1], buf[2], buf[3]) !== 'UTC3') throw new Error('File không đúng định dạng mã hoá.');
+  const { uid, key } = await getKey(share);
+  const ct = buf.subarray(32), data = new Uint8Array(ct.length + 16); data.set(ct, 0); data.set(buf.subarray(16, 32), ct.length);   // Web Crypto: ciphertext ‖ tag
+  let plain;
+  try { plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(4, 16), additionalData: te.encode(uid), tagLength: 128 }, key, data)); }
+  catch { throw new Error('Không giải mã được (sai khoá hoặc dữ liệu bị sửa).'); }
+  const n = plain[0];
+  return { mime: new TextDecoder().decode(plain.subarray(1, 1 + n)), data: plain.subarray(1 + n) };
+}
+
 export function imageUrl(id) {
-  const share = imageCtx.share, ck = (share || '') + ':' + id, path = share ? `/api/shares/${share}/images/${id}` : `/api/images/${id}`;
+  const share = imageCtx.share, ck = (share || '') + ':' + id;
   if (!blobCache.has(ck)) {
-    blobCache.set(ck, (async () => {
-      const token = (session.get() || {}).accessToken;
-      let res = await fetchJson('GET', path, undefined, { Authorization: `Bearer ${token}` }, 40000, { binary: true }).catch(async (e) => {
-        if (e.status === 401) { const t = await refresh(); return fetchJson('GET', path, undefined, { Authorization: `Bearer ${t}` }, 40000, { binary: true }); }
-        throw e;
-      });
-      return URL.createObjectURL(await res.blob());
-    })().catch((e) => { blobCache.delete(ck); throw e; }));
+    blobCache.set(ck, fetchDecrypted(id, share, 'images')
+      .then((r) => URL.createObjectURL(new Blob([r.data], { type: r.mime })))
+      .catch((e) => { blobCache.delete(ck); throw e; }));
   }
   return blobCache.get(ck);
 }

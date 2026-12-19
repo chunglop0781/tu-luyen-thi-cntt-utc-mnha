@@ -48,6 +48,26 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     const ct = res.headers.get('content-type') || '';
     return { status: res.status, headers: res.headers, json: ct.includes('json') ? await res.json() : null, buf: ct.includes('json') ? null : Buffer.from(await res.arrayBuffer()) };
   };
+  // Giải mã ở TRÌNH DUYỆT: server chỉ trả bản mã (octet-stream) + khoá. Helper này làm đúng việc của trình duyệt bằng Node crypto.
+  // Sai chủ (khoá không khớp) → GCM hỏng → coi như 404, giữ nguyên ngữ nghĩa các assert cũ.
+  const getEnc = async (kind, id, token, { share, origin } = {}) => {
+    const path = share ? `/api/shares/${share}/${kind}/${id}/enc` : `/api/${kind}/${id}/enc`;
+    const r = await call('GET', path, { token, origin });
+    if (r.status !== 200 || !token) return r;
+    assert.equal(r.headers.get('content-type'), 'application/octet-stream');
+    const k = await call('GET', share ? `/api/shares/${share}/key` : '/api/image-key', { token });
+    assert.equal(k.status, 200);
+    const b = r.buf; assert.equal(b.subarray(0, 4).toString(), 'UTC3');
+    let plain;
+    try {
+      const d = crypto.createDecipheriv('aes-256-gcm', Buffer.from(k.json.key, 'base64'), b.subarray(4, 16));
+      d.setAAD(Buffer.from(k.json.uid)); d.setAuthTag(b.subarray(16, 32)); plain = Buffer.concat([d.update(b.subarray(32)), d.final()]);
+    } catch { return { status: 404, headers: r.headers, json: null, buf: null }; }
+    const n = plain[0], mime = plain.subarray(1, 1 + n).toString();
+    return { status: 200, headers: { get: (h) => (h.toLowerCase() === 'content-type' ? mime : r.headers.get(h)) }, json: null, buf: plain.subarray(1 + n) };
+  };
+  const getImg = (id, token, o) => getEnc('images', id, token, o);
+  const getAud = (id, token, o) => getEnc('ielts-audio', id, token, o);
   const reg = async (u, p = 'matkhau123') => {      // đăng ký 2 bước: gửi OTP → nhập OTP
     const email = `${u}@example.com`;
     const s1 = await call('POST', '/api/auth/register/start', { body: { username: u, email, password: p, displayName: u.toUpperCase() } }); assert.equal(s1.status, 200, JSON.stringify(s1.json));
@@ -470,10 +490,10 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     const inQuiz = await up(), other = await up();
     const qid = rid(); const put = await call('PUT', `/api/quizzes/${qid}`, { token: A.accessToken, body: { ...QBODY, mcq: `- Hình sau là gì? [img:${inQuiz}]\n+)a\n+)b\n=> A` } }); assert.equal(put.status, 200, JSON.stringify(put.json));
     const sh = (await call('POST', '/api/shares', { token: A.accessToken, body: { itemId: qid } })).json.shareId;
-    assert.equal((await call('GET', `/api/images/${inQuiz}`, { token: B.accessToken })).status, 404);
-    const ok = await call('GET', `/api/shares/${sh}/images/${inQuiz}`, { token: B.accessToken }); assert.equal(ok.status, 200); assert.ok(ok.buf.length > 40);
-    assert.equal((await call('GET', `/api/shares/${sh}/images/${other}`, { token: B.accessToken })).status, 404);
-    assert.equal((await call('GET', `/api/shares/${sh}/images/${inQuiz}`)).status, 401);
+    assert.equal((await getImg(`${inQuiz}`, B.accessToken)).status, 404);
+    const ok = await getImg(inQuiz, B.accessToken, { share: sh }); assert.equal(ok.status, 200); assert.ok(ok.buf.length > 40);
+    assert.equal((await getImg(other, B.accessToken, { share: sh })).status, 404);
+    assert.equal((await getImg(inQuiz, undefined, { share: sh })).status, 401);
   });
   await t('chủ tắt chia sẻ → người làm bị chặn, chủ vẫn xem lịch sử; bật lại dùng cùng link; xoá bài nộp bị chặn, điểm vẫn ở biểu đồ', async () => {
     assert.equal((await call('PATCH', `/api/shares/${shareId}`, { token: B.accessToken, body: { enabled: false } })).status, 404);
@@ -725,13 +745,13 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     img1 = r.json.image.id; assert.match(img1, /^0\.[a-f0-9]{24}$/);
     const stored = [...gh.repos.get('tu-luyen-thi-cntt-utc-mnha-image').files.values()].find((f) => f.buf.subarray(0, 4).toString() === 'UTC3').buf;
     assert.ok(!stored.includes(png.subarray(8, 40)));
-    const d = await call('GET', `/api/images/${img1}`, { token: A.accessToken, origin: PAGES }); assert.equal(d.status, 200); assert.equal(d.headers.get('content-type'), 'image/png'); assert.ok(d.buf.equals(png));
+    const d = await getImg(`${img1}`, A.accessToken, { origin: PAGES }); assert.equal(d.status, 200); assert.equal(d.headers.get('content-type'), 'image/png'); assert.ok(d.buf.equals(png));
     assert.equal(d.headers.get('access-control-allow-origin'), PAGES);
   });
   await t('tài khoản khác không đọc/xoá được ảnh; chưa đăng nhập 401', async () => {
-    assert.equal((await call('GET', `/api/images/${img1}`, { token: B.accessToken })).status, 404);
+    assert.equal((await getImg(`${img1}`, B.accessToken)).status, 404);
     assert.equal((await call('DELETE', `/api/images/${img1}`, { token: B.accessToken })).json.removed, false);
-    assert.equal((await call('GET', `/api/images/${img1}`)).status, 401);
+    assert.equal((await getImg(img1)).status, 401);
   });
   await t('không phải ảnh → 415; quá lớn → 413', async () => {
     assert.equal((await call('POST', '/api/images', { token: A.accessToken, raw: Buffer.from('not an image at all') })).status, 415);
@@ -744,17 +764,17 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     assert.ok(names.includes('tu-luyen-thi-cntt-utc-mnha-image-1') && names.includes('tu-luyen-thi-cntt-utc-mnha-image-2'), names.join());
     assert.ok(names.every((n) => gh.repos.get(n).private));
     assert.ok(ids.some((i) => i.startsWith('1.')) && ids.some((i) => i.startsWith('2.')));
-    for (const id of ids) assert.equal((await call('GET', `/api/images/${id}`, { token: A.accessToken })).status, 200);
+    for (const id of ids) assert.equal((await getImg(`${id}`, A.accessToken)).status, 200);
     const pool = JSON.parse(gh.file('tu-luyen-thi-cntt-utc-mnha-data', 'images/pool.json'));
     assert.ok(pool.repos.length >= 3 && pool.repos[0].full === true);
   });
   await t('gỡ ảnh khỏi bài → ảnh bị xoá khỏi repo', async () => {
     const id = rid(); const up = (await call('POST', '/api/images', { token: A.accessToken, raw: PNG(50) })).json.image.id;
     await call('PUT', `/api/essays/${id}`, { token: A.accessToken, body: { title: 'có ảnh', prompt: `xem [img:${up}]` } });
-    assert.equal((await call('GET', `/api/images/${up}`, { token: A.accessToken })).status, 200);
+    assert.equal((await getImg(`${up}`, A.accessToken)).status, 200);
     await call('PUT', `/api/essays/${id}`, { token: A.accessToken, body: { title: 'hết ảnh', prompt: 'không ảnh' } });
     await new Promise((r) => setTimeout(r, 100));
-    assert.equal((await call('GET', `/api/images/${up}`, { token: A.accessToken })).status, 404);
+    assert.equal((await getImg(`${up}`, A.accessToken)).status, 404);
   });
 
 
@@ -796,24 +816,38 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     const d = await call('POST', '/api/images/direct-done', { token: A.accessToken, body: { ticket: dinit.ticket } }); assert.equal(d.status, 201, JSON.stringify(d.json));
     dimg = d.json.image; assert.equal(dimg.id, dinit.id); assert.equal(dimg.mime, 'image/png'); assert.equal(dimg.bytes, png.length);
     const stored = gh.file(dinit.gh.repo, dinit.path); assert.equal(stored.subarray(0, 4).toString(), 'UTC3'); assert.ok(!stored.includes(png.subarray(8, 40)));
-    const g = await call('GET', `/api/images/${dimg.id}`, { token: A.accessToken }); assert.equal(g.status, 200); assert.equal(g.headers.get('content-type'), 'image/png'); assert.ok(g.buf.equals(png));
+    const g = await getImg(`${dimg.id}`, A.accessToken); assert.equal(g.status, 200); assert.equal(g.headers.get('content-type'), 'image/png'); assert.ok(g.buf.equals(png));
     const pool1 = JSON.parse(gh.file('tu-luyen-thi-cntt-utc-mnha-data', 'images/pool.json')).repos.reduce((s, r) => s + r.files, 0); assert.equal(pool1, pool0 + 1);
   });
   await t('tài khoản khác không đọc/xoá được ảnh up thẳng; phiếu đã dùng / của người khác / sai chữ ký bị từ chối', async () => {
-    assert.equal((await call('GET', `/api/images/${dimg.id}`, { token: B.accessToken })).status, 404);
+    assert.equal((await getImg(`${dimg.id}`, B.accessToken)).status, 404);
     assert.equal((await call('DELETE', `/api/images/${dimg.id}`, { token: B.accessToken })).json.removed, false);
     assert.equal((await call('POST', '/api/images/direct-done', { token: B.accessToken, body: { ticket: dinit.ticket } })).json.code, 'BAD_TICKET');
     assert.equal((await call('POST', '/api/images/direct-done', { token: A.accessToken, body: { ticket: dinit.ticket } })).json.code, 'BAD_TICKET');   // dùng lại
     assert.equal((await call('POST', '/api/images/direct-done', { token: A.accessToken, body: { ticket: dinit.ticket.slice(0, -2) + '00' } })).json.code, 'BAD_TICKET');
   });
+  await t('giải mã ở trình duyệt: server chỉ trả bản mã (UTC3) + khoá riêng; không có route trả ảnh gốc; khoá cần đăng nhập; khoá mỗi người khác nhau', async () => {
+    const png = PNG(30), up = (await call('POST', '/api/images', { token: A.accessToken, raw: png, headers: { 'Content-Type': 'image/png' } })).json.image.id;
+    const enc = await call('GET', `/api/images/${up}/enc`, { token: A.accessToken });
+    assert.equal(enc.status, 200); assert.equal(enc.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(enc.buf.subarray(0, 4).toString(), 'UTC3'); assert.ok(!enc.buf.includes(png.subarray(0, 16)), 'bản mã không được chứa bytes ảnh gốc');
+    assert.ok([404, 405].includes((await call('GET', `/api/images/${up}`, { token: A.accessToken })).status));        // route trả ảnh đã giải mã đã bỏ (chỉ còn DELETE)
+    assert.equal((await call('GET', `/api/ielts-audio/${up}`, { token: A.accessToken })).status, 404);
+    assert.equal((await call('GET', '/api/image-key')).status, 401);
+    const kA = await call('GET', '/api/image-key', { token: A.accessToken }), kB = await call('GET', '/api/image-key', { token: B.accessToken });
+    assert.equal(kA.json.uid, A.user.id); assert.notEqual(kA.json.key, kB.json.key); assert.equal(Buffer.from(kA.json.key, 'base64').length, 32);
+    assert.equal((await getImg(up, A.accessToken)).buf.compare(png), 0);
+    assert.equal((await getImg(up, B.accessToken)).status, 404);                                          // khoá của B không giải được ảnh của A
+    await call('DELETE', `/api/images/${up}`, { token: A.accessToken });
+  });
   await t('ảnh up thẳng xoá được; ảnh cũ mã hoá bằng khoá chung (UTC2) vẫn đọc/xoá được', async () => {
     assert.equal((await call('DELETE', `/api/images/${dimg.id}`, { token: A.accessToken })).json.removed, true);
-    assert.equal((await call('GET', `/api/images/${dimg.id}`, { token: A.accessToken })).status, 404);
+    assert.equal((await getImg(`${dimg.id}`, A.accessToken)).status, 404);
     const png = PNG(50), rid2 = crypto.randomBytes(12).toString('hex'), path = `i/${rid2.slice(0, 2)}/${rid2}.enc`;
     const old = encBlob(deriveKey(env.ENCRYPTION_KEY, 'image'), Buffer.concat([Buffer.from([9]), Buffer.from('image/png'), png]), A.user.id);
     gh.seedCommit(IMG_REPO, path, old); assert.equal(old.subarray(0, 4).toString(), 'UTC2');
-    const g = await call('GET', `/api/images/0.${rid2}`, { token: A.accessToken }); assert.equal(g.status, 200); assert.ok(g.buf.equals(png));
-    assert.equal((await call('GET', `/api/images/0.${rid2}`, { token: B.accessToken })).status, 404);
+    const g = await getImg(`0.${rid2}`, A.accessToken); assert.equal(g.status, 200); assert.ok(g.buf.equals(png));
+    assert.equal((await getImg(`0.${rid2}`, B.accessToken)).status, 404);
     assert.equal((await call('DELETE', `/api/images/0.${rid2}`, { token: A.accessToken })).json.removed, true);
   });
   await t('direct-done bắt ảnh giả: không phải ảnh / sai mime / sai kích thước / sai khoá / chưa up → xoá file + báo lỗi', async () => {
@@ -835,8 +869,8 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     const done = (i) => call('POST', '/api/images/direct-done', { token: A.accessToken, body: { ticket: i.ticket } });
     let i = await mk(); await ghPut(i, browserEncrypt(i.key, i.uid, '', data));
     let r = await done(i); assert.equal(r.status, 201, JSON.stringify(r.json)); assert.equal(r.json.image.bytes, data.length);
-    const g = await call('GET', `/api/ielts-audio/${r.json.image.id}`, { token: A.accessToken }); assert.ok(g.buf.equals(data));
-    assert.equal((await call('GET', `/api/ielts-audio/${r.json.image.id}`, { token: B.accessToken })).status, 404);
+    const g = await getAud(r.json.image.id, A.accessToken); assert.ok(g.buf.equals(data));
+    assert.equal((await getAud(r.json.image.id, B.accessToken)).status, 404);
     i = await mk(); await ghPut(i, browserEncrypt(crypto.randomBytes(32).toString('base64'), i.uid, '', data));
     r = await done(i); assert.equal(r.status, 422); assert.equal(gh.file(i.gh.repo, i.path), null);
     assert.equal((await dInit(A.accessToken, { kind: 'audio', size: 3 * 1024 * 1024 + 1 })).status, 413);
@@ -890,15 +924,23 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
         assert.equal(imgPuts().length, n0 + 1); assert.match(imgPuts()[n0].auth, /^ghs_fake_/); // ghi bằng token tạm, KHÔNG qua PAT của backend
         const [idx, r] = img.id.split('.'); const stored = gh.file(IMG_REPO + (idx === '0' ? '' : '-' + idx), `i/${r.slice(0, 2)}/${r}.enc`);
         assert.equal(stored.subarray(0, 4).toString(), 'UTC3'); assert.ok(!stored.includes(png.subarray(8, 40)));
-        const g = await call('GET', `/api/images/${img.id}`, { token: A.accessToken }); assert.equal(g.status, 200); assert.ok(g.buf.equals(png));
-        assert.equal((await call('GET', `/api/images/${img.id}`, { token: B.accessToken })).status, 404);
+        const g = await getImg(`${img.id}`, A.accessToken); assert.equal(g.status, 200); assert.ok(g.buf.equals(png));
+        assert.equal((await getImg(`${img.id}`, B.accessToken)).status, 404);
+      });
+      await t('TRÌNH DUYỆT tự giải mã: fetchDecrypted/imageUrl (Web Crypto thật) ra đúng ảnh + đúng khung audio; blob URL có đúng mime', async () => {
+        const png = PNG(300), img = await api.uploadImage(file(png));
+        const d = await api.fetchDecrypted(img.id); assert.equal(d.mime, 'image/png'); assert.ok(Buffer.from(d.data).equals(png));
+        const u = await api.imageUrl(img.id); assert.match(u, /^blob:/); assert.equal((await (await realFetch(u).catch(() => null)) || { ok: true }).ok, true);
+        const frame = Buffer.from('ID3' + 'x'.repeat(2000)), fr = await api.uploadAudioFrame(file(frame, 'audio/mpeg'));
+        const a = await api.fetchDecrypted(fr.id, null, 'ielts-audio'); assert.equal(a.mime, ''); assert.ok(Buffer.from(a.data).equals(frame));
+        await assert.rejects(api.fetchDecrypted('0.' + 'a'.repeat(24)), /./);                          // không có file → lỗi, không treo
       });
       await t('GitHub từ chối (403) / mất mạng → tự quay về luồng cũ qua backend, vẫn ra ảnh dùng được', async () => {
         for (const mode of ['403', 'down']) {
           ghMode = mode; const png = PNG(120), n0 = imgPuts().length;
           const img = await api.uploadImage(file(png)); ghMode = 'ok';
           assert.equal(imgPuts()[n0].auth, env.GITHUB_TOKEN);                       // luồng cũ: backend tự ghi bằng PAT
-          const g = await call('GET', `/api/images/${img.id}`, { token: A.accessToken }); assert.ok(g.buf.equals(png));
+          const g = await getImg(`${img.id}`, A.accessToken); assert.ok(g.buf.equals(png));
         }
       });
       await t('ảnh giả (bytes không phải ảnh) → backend 422, KHÔNG quay về luồng cũ, file bị xoá', async () => {
@@ -1179,9 +1221,9 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     const f1 = crypto.randomBytes(5000), f2 = crypto.randomBytes(777);
     const up = async (b, tok = T) => call('POST', '/api/ielts-audio', { token: tok, raw: b, headers: { 'Content-Type': 'application/octet-stream' } });
     const u1 = await up(f1), u2 = await up(f2); assert.equal(u1.status, 201, JSON.stringify(u1.json)); assert.equal(u2.status, 201);
-    assert.equal((await call('GET', `/api/ielts-audio/${u1.json.frame.id}`, { token: T })).buf.compare(f1), 0);
-    assert.equal((await call('GET', `/api/ielts-audio/${u2.json.frame.id}`, { token: T })).buf.compare(f2), 0);
-    assert.equal((await call('GET', `/api/ielts-audio/${u1.json.frame.id}`, { token: B.accessToken })).status, 404);
+    assert.equal((await getAud(u1.json.frame.id, T)).buf.compare(f1), 0);
+    assert.equal((await getAud(u2.json.frame.id, T)).buf.compare(f2), 0);
+    assert.equal((await getAud(u1.json.frame.id, B.accessToken)).status, 404);
     assert.equal((await up(Buffer.alloc(0))).status, 400); assert.equal((await call('POST', '/api/ielts-audio', { raw: f1 })).status, 401);
     // đề mẫu (điền đáp án Listening) + audio
     const raw = JSON.parse(fs.readFileSync(path.join(__dirname, '../../frontend/data/ielts-de-cuong-1.json'), 'utf8'));
@@ -1230,8 +1272,8 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     const sid2 = sh.json.shareId;
     const gs = await call('GET', `/api/shares/${sid2}`, { token: B.accessToken }); assert.equal(gs.status, 200, JSON.stringify(gs.json));
     assert.equal(gs.json.item.kind, 'ielts'); assert.ok(!JSON.stringify(gs.json.item).includes('"correct"') && !JSON.stringify(gs.json.item).includes('"answers"'), 'đề chia sẻ không lộ đáp án');
-    assert.equal((await call('GET', `/api/shares/${sid2}/ielts-audio/${u1.json.frame.id}`, { token: B.accessToken })).buf.compare(f1), 0);
-    assert.equal((await call('GET', `/api/shares/${sid2}/ielts-audio/0.${'a'.repeat(16)}`, { token: B.accessToken })).status, 404);
+    assert.equal((await getAud(u1.json.frame.id, B.accessToken, { share: sid2 })).buf.compare(f1), 0);
+    assert.equal((await getAud('0.' + 'a'.repeat(16), B.accessToken, { share: sid2 })).status, 404);
     const bsid = rid();
     const bs = await call('PUT', `/api/shares/${sid2}/submissions/${bsid}`, { token: B.accessToken, body: { answers: { [rd[0].id]: 'portion size', [wq.id]: 'My jacket is nice. '.repeat(10) }, notes: [{ ctx: 'p:r:0', label: 'Reading · Passage 1', quote: 'portion', start: 0, end: 7, text: 'từ khoá' }] } });
     assert.equal(bs.status, 200, JSON.stringify(bs.json)); assert.equal(bs.json.submission.kind, 'ielts'); assert.equal(bs.json.submission.result.manualPending, 1);
@@ -1242,7 +1284,7 @@ async function t(name, fn) { try { await fn(); passed++; console.log('  ✓', na
     // xoá bài → xoá luôn khung audio
     assert.equal((await call('DELETE', `/api/quizzes/${iid}`, { token: T })).status, 200);
     await new Promise((ok) => setTimeout(ok, 300));
-    assert.equal((await call('GET', `/api/ielts-audio/${u1.json.frame.id}`, { token: T })).status, 404);
+    assert.equal((await getAud(u1.json.frame.id, T)).status, 404);
   });
 
   srv.close();

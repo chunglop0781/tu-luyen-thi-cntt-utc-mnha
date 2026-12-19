@@ -21,8 +21,8 @@ Lỗi hạ tầng hoặc chưa cấu hình App → tự gửi qua máy chủ (`P
 
 ## Giới hạn
 - Audio: khung 2MB, tối đa 40 khung (80MB) mỗi file; 300 lượt khung/giờ.
-- Chỉ đường **up** đi thẳng. Khi **nghe**, từng khung vẫn tải qua backend (backend giải mã,
-  người làm bài chia sẻ không nhận khoá của chủ bài).
+- Chỉ đường **up** đi thẳng. Khi **nghe**, từng khung bản mã vẫn tải qua backend (repo private) nhưng
+  backend KHÔNG giải mã: trình duyệt xin khoá (`/api/image-key`, đề chia sẻ: `/api/shares/:sid/key`) rồi tự giải mã.
 - Up thẳng xong mà `direct-done` lỗi thì file có thể nằm lại trong repo (rác, không ai tham chiếu).
 
 ## Thêm loại file mới (ví dụ PDF, video)

@@ -166,15 +166,6 @@ function createImages({ cfg, gh, store, app = null, ensureWebhook = async () => 
     await bumpPool(index, blob.length);
     return { id: `${index}.${rid}`, bytes: buf.length };
   }
-  async function downloadBlob(uid, id) {
-    const { repo, path } = locate(id);
-    const f = await gh.getFile(repo, path);
-    if (!f) throw new HttpError(404, 'Không có audio', 'NOT_FOUND');
-    let plain; try { plain = open2(uid, f.buffer); } catch { throw new HttpError(404, 'Không có audio', 'NOT_FOUND'); }
-    if (plain[0] !== 0) throw new HttpError(404, 'Không có audio', 'NOT_FOUND');
-    return plain.subarray(1);
-  }
-
   function locate(id) {
     const m = /^(\d{1,3})\.([a-f0-9]{16,32})$/.exec(String(id));
     if (!m) throw new HttpError(404, 'Không có ảnh', 'NOT_FOUND');
@@ -188,15 +179,22 @@ function createImages({ cfg, gh, store, app = null, ensureWebhook = async () => 
     return decrypt(legacyKey(), blob, uid, MAGIC);
   }
 
-  async function download(uid, id) {
+  /**
+   * Trả BẢN MÃ nguyên vẹn (ảnh hoặc khung audio) để TRÌNH DUYỆT tự giải mã bằng Web Crypto; server không giải mã nội dung.
+   * UTC3: trả nguyên file. UTC2 (ảnh cũ, khoá chung KHÔNG BAO GIỜ gửi xuống trình duyệt): bọc lại thành UTC3 bằng khoá chủ ảnh, chỉ trong RAM (không ghi lại).
+   */
+  async function fetchEnc(uid, id) {
     const { repo, path } = locate(id);
     const f = await gh.getFile(repo, path);
-    if (!f) throw new HttpError(404, 'Không có ảnh', 'NOT_FOUND');
-    let plain;
-    try { plain = open2(uid, f.buffer); } catch { throw new HttpError(404, 'Không có ảnh', 'NOT_FOUND'); }
-    const n = plain[0];
-    return { mime: plain.subarray(1, 1 + n).toString(), data: plain.subarray(1 + n) };
+    if (!f) throw new HttpError(404, 'Không có file', 'NOT_FOUND');
+    const b = f.buffer;
+    if (b.length >= 4 && b.subarray(0, 4).equals(MAGIC_USER)) return b;
+    let plain; try { plain = decrypt(legacyKey(), b, uid, MAGIC); } catch { throw new HttpError(404, 'Không có file', 'NOT_FOUND'); }
+    return encrypt(userKey(uid), plain, uid, MAGIC_USER);
   }
+
+  /** Khoá riêng của tài khoản (base64) + uid (AAD) để trình duyệt giải mã. */
+  const keyOf = (uid) => ({ uid, key: userKey(uid).toString('base64') });
 
   async function remove(uid, id) {
     const { repo, path } = locate(id);
@@ -207,7 +205,7 @@ function createImages({ cfg, gh, store, app = null, ensureWebhook = async () => 
     return true;
   }
 
-  return { upload, uploadBlob, downloadBlob, download, remove, noteSize, repoName, detectMime, directInit, directDone, directEnabled };
+  return { upload, uploadBlob, fetchEnc, keyOf, remove, noteSize, repoName, detectMime, directInit, directDone, directEnabled };
 }
 
 module.exports = { createImages, detectMime };

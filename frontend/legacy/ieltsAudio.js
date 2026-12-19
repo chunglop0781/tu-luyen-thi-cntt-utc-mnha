@@ -1,8 +1,8 @@
 /* ieltsAudio.js — AUDIO IELTS của web Tự luyện thi.
  *  Tải lên: cắt khung ≤ 2MB → trình duyệt tự mã hoá + PUT thẳng GitHub như ảnh (dự phòng: POST /api/ielts-audio) → manifest { enc:true, frames:[id…], mime, bytes, name }.
- *  Phát: tải từng khung GET /api/ielts-audio/:id (đã giải mã) → ghép thành Blob → gán vào <audio>.
+ *  Phát: tải từng khung mã hoá GET /api/ielts-audio/:id/enc → trình duyệt tự giải mã → ghép thành Blob → gán vào <audio>.
  *  lockAudio(<audio>) chặn tua / đổi tốc độ (mỗi player một bộ). */
-import { api, uploadAudioFrame } from '../js/api.js';
+import { fetchDecrypted, uploadAudioFrame } from '../js/api.js';
 
 export const FRAME_BYTES = 2 * 1024 * 1024;
 export const MAX_FRAMES = 40;
@@ -44,8 +44,7 @@ export function loadAudio(manifest, onProgress = () => {}, share = null) {
     const p = (async () => {
       const parts = []; let got = 0;
       for (const id of manifest.frames) {
-        const res = await api('GET', share ? `/api/shares/${share}/ielts-audio/${id}` : '/api/ielts-audio/' + id, { binary: true, timeout: 60000 });
-        parts.push(new Uint8Array(await res.arrayBuffer())); got++;
+        parts.push((await fetchDecrypted(id, share, 'ielts-audio')).data); got++;
         onProgress(Math.round(100 * got / manifest.frames.length), `Đang tải audio… ${got}/${manifest.frames.length}`);
       }
       return URL.createObjectURL(new Blob(parts, { type: manifest.mime || 'audio/mpeg' }));
