@@ -159,14 +159,14 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
   }
 
   /** Chủ bài làm thử CHÍNH bài của mình (không qua link): nếu bài đã chia sẻ thì bài nộp vào lịch sử chia sẻ như mọi người và bị khoá xoá.
-   *  nameFn: hàm async trả tên hiển thị. since: chỉ tính các bài nộp từ lúc bật chia sẻ (luyện riêng trước đó không đưa vào lịch sử). */
+   *  nameFn: hàm async trả tên hiển thị. Tính cả bài chủ bài đã làm trước khi bật chia sẻ. */
   async function joinOwnShare(uid, sub, nameFn, { force = false } = {}) {
     if (!sub || sub.shareId || !isId(sub.itemId) || (sub.inShare && !force)) return sub;
     const sid = sub.inShare || await shareIdOf(uid, sub.itemId).catch(() => null);
     if (!sid || !isId(sid)) return sub;
     if (!sub.inShare) {
       const r = await store.read('data', sharePath(sid)).catch(() => null);
-      if (!r || r.data.ownerId !== uid || String(sub.submittedAt) < String(r.data.createdAt || '')) return sub;
+      if (!r || r.data.ownerId !== uid) return sub;
     }
     let name = '';
     try { name = String((nameFn && (await nameFn())) || '').slice(0, 60); } catch { name = ''; }
@@ -552,7 +552,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
   async function backfillOwner(uid, doc, nameFn) {
     const idx = await getIndex(uid);
     const have = new Set((doc.results || []).filter(Boolean).map((r) => r.id));
-    const missing = (idx.subs || []).filter((x) => x.itemId === doc.itemId && !x.shareId && !have.has(x.id) && String(x.at) >= String(doc.createdAt || '')).slice(0, 40);
+    const missing = (idx.subs || []).filter((x) => x.itemId === doc.itemId && !x.shareId && !have.has(x.id)).slice(0, 40);
     let changed = false, name;
     const lazy = async () => (name === undefined ? (name = await nameFn()) : name);
     for (const m of missing) {

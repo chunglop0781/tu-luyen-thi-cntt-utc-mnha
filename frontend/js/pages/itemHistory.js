@@ -1,5 +1,5 @@
 import { get, session } from '../api.js';
-import { h, fmtDate, pctClass } from '../ui.js';
+import { h, fmtDate, pctClass, fmtScore } from '../ui.js';
 import { scoreChart } from '../scoreChart.js';
 
 /** #/quiz/<id>/history và #/essay/<id>/history — lịch sử nộp của CHÍNH BẠN cho một bài, có biểu đồ điểm
@@ -17,7 +17,7 @@ export async function itemHistoryPage(ctx, type, id) {
     ? h('div', { class: 'card tbl' }, h('table', null,
       h('thead', null, h('tr', null, h('th', null, 'Điểm'), h('th', null, 'Thời gian nộp'), h('th', null, ''))),
       h('tbody', null, submissions.map((s) => h('tr', null,
-        h('td', null, s.score == null ? h('span', { class: 'muted' }, 'Chờ chấm') : h('b', { class: pctClass(s.pct) }, `${s.score}/${s.max}`)),
+        h('td', null, s.score == null ? h('span', { class: 'muted' }, 'Chờ chấm') : h('b', { class: pctClass(s.pct) }, `${fmtScore(s.score)}/${fmtScore(s.max)}`)),
         h('td', { class: 'muted' }, fmtDate(s.at)),
         h('td', null, h('a', { class: 'btn small', href: `#/submission/${s.id}` }, 'Xem bài làm')))))))
     : h('div', { class: 'card center' }, h('h3', null, 'Chưa có bài nộp nào'), h('p', { class: 'muted' }, 'Làm bài và nộp để xem lịch sử ở đây.'));

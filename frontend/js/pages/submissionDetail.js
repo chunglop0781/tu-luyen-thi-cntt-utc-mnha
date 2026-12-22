@@ -1,4 +1,4 @@
-import { h, fmtDur, richOrHtml } from '../ui.js';
+import { h, fmtDur, richOrHtml, fmtScore } from '../ui.js';
 
 /* Trang chi tiết bài nộp TỰ LUẬN — chuyển NGUYÊN từ views/student/submission-detail.pug của luyen-thi
    (cùng thứ tự khối: nút quay lại → tiêu đề + điểm → lỗi chấm → đề bài → bài làm → chi tiết điểm → nhận xét AI → lời giải mẫu).
@@ -46,7 +46,7 @@ export function essayDetail(s, { student = '', backHref = '#/history', backText 
   blocks.push(card('', h('div', { class: 'sd-head' },
     h('div', { class: 'l' }, h('h1', { class: 'sd-h1' }, s.title || 'Bài nộp'), s.subject ? h('p', { class: 'sd-sub' }, s.subject) : null, meta),
     h('div', { class: 'sd-score' }, graded
-      ? [h('div', { class: 'n' }, h('b', null, String(s.score)), h('i', null, `/ ${s.max}`)), h('p', null, 'Đã chấm')]
+      ? [h('div', { class: 'n' }, h('b', null, String(fmtScore(s.score))), h('i', null, `/ ${s.max}`)), h('p', null, 'Đã chấm')]
       : h('span', { class: 'sd-badge wait' }, 'Chờ chấm')))));
 
   // ĐỀ BÀI
@@ -60,7 +60,7 @@ export function essayDetail(s, { student = '', backHref = '#/history', backText 
   const grades = Array.isArray(s.aiGrades) && s.aiGrades.length ? s.aiGrades : (ai ? [ai] : []);
   const many = grades.length > 1;
   grades.forEach((g, i) => {
-    const tag = many ? ` — lần ${i + 1}${g.model ? ` · ${g.model}` : ''}${g.score != null ? ` · ${g.score}/${s.max}` : ''}` : '';
+    const tag = many ? ` — lần ${i + 1}${g.model ? ` · ${g.model}` : ''}${g.score != null ? ` · ${fmtScore(g.score)}/${fmtScore(s.max)}` : ''}` : '';
     const good = g.strengths || [], bad = g.weaknesses || [];
     // BREAKDOWN — Chi tiết điểm: bản này AI trả điểm mạnh / điểm yếu thay cho tiêu chí
     if (good.length || bad.length) blocks.push(card('', h2('list-checks', 'Chi tiết điểm theo tiêu chí' + tag, 'mb4'),

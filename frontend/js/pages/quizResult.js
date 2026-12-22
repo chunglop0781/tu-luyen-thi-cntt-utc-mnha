@@ -1,4 +1,4 @@
-import { h, rich, safeHtml } from '../ui.js';
+import { h, rich, safeHtml, fmtScore } from '../ui.js';
 import { renderNotesCard, highlightZones } from '../../legacy/takeNote.js';
 
 /* Khối kết quả trắc nghiệm — chuyển NGUYÊN từ mixin renderQuizResult (views/partials/quiz-result.pug) của luyen-thi:
@@ -72,7 +72,7 @@ export function renderQuizResult(s) {
   // ① Tổng quan
   root.append(h('div', { class: 'qr-card' },
     h('div', { class: 'qr-title' }, 'Kết quả'),
-    h('div', { class: 'qr-score' }, 'Điểm: ', h('b', null, String(result.score)), ` / ${result.maxScore}`),
+    h('div', { class: 'qr-score' }, 'Điểm: ', h('b', null, String(fmtScore(result.score))), ` / ${result.maxScore}`),
     h('div', { class: 'qr-sub' }, `Đúng ${result.correctCount}/${result.totalCount} · Đã làm ${answered}/${total} câu`),
     ...PART_KEYS.map((pk) => { const ps = result.parts && result.parts[pk]; return ps ? h('div', { class: 'qr-sub' }, `${PART_TITLE[pk]}: ${ps.correct}/${ps.total} ${pk === 'tf' ? 'ý' : 'câu'} (${ps.earned}/${ps.points} điểm)`) : null; }),
     h('div', { class: 'qr-chips' },

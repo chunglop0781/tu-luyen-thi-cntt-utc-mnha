@@ -1,5 +1,5 @@
 import { get, del } from '../api.js';
-import { h, fmtDate, pctClass, toast, confirmBox } from '../ui.js';
+import { h, fmtDate, pctClass, toast, confirmBox, fmtScore } from '../ui.js';
 import { openShareDialog } from './share.js';
 import { enhancePickers } from '../aiName.js';
 
@@ -118,7 +118,7 @@ const sharedCard = (j) => h('div', { class: 'pl-card' },
 const stat = (n, label) => h('div', { class: 'stat' }, h('b', null, n), h('span', null, label));
 export const subRow = (s) => h('a', { class: 'subrow', href: `#/submission/${s.id}` },
   h('span', { class: `badge ${s.type}` }, s.type === 'quiz' ? 'TN' : s.type === 'flashcard' ? 'FC' : 'TL'), h('span', { class: 'grow' }, s.title), h('span', { class: 'muted' }, fmtDate(s.at)),
-  h('b', { class: pctClass(s.pct) }, s.score == null ? 'chờ chấm' : `${s.score}/${s.max}`));
+  h('b', { class: pctClass(s.pct) }, s.score == null ? 'chờ chấm' : `${fmtScore(s.score)}/${fmtScore(s.max)}`));
 
 export async function historyPage() {
   const { submissions } = await get('/api/submissions?limit=500');
