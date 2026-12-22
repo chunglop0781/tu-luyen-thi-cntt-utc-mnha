@@ -1,5 +1,5 @@
 import { get, post, patch, imageCtx, session } from '../api.js';
-import { h, toast, action, fmtDate, pctClass } from '../ui.js';
+import { h, toast, action, fmtDate, pctClass, fmtScore } from '../ui.js';
 import { scoreChart } from '../scoreChart.js';
 import { quizPracticePage } from './quiz.js';
 import { essayPractice } from './practice.js';
@@ -80,7 +80,7 @@ export async function shareHistoryPage(ctx, sid) {
   let q = '', page = 1;
   const listHost = h('div');
   const openHref = (r) => (own && !r.m ? `#/s/${sid}/submission/${r.id}` : `#/submission/${r.id}`);   // chủ bài xem bài của người khác (chỉ đọc); bài của chính mình mở như thường
-  const status = (r) => (r.score == null ? h('span', { class: 'badge' }, 'Chờ chấm AI') : h('span', { class: 'badge quiz' }, 'Đã chấm'));
+  const status = (r) => (r.w ? h('span', { class: 'badge' }, 'Chờ chấm Writing') : r.score == null ? h('span', { class: 'badge' }, 'Chờ chấm AI') : h('span', { class: 'badge quiz' }, 'Đã chấm'));
   const draw = () => {
     const rows = d.rows.filter((r) => !own || !q || norm(r.n).includes(norm(q)));
     const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE)); page = Math.min(page, pages);
@@ -92,7 +92,7 @@ export async function shareHistoryPage(ctx, sid) {
           const pending = r.score == null;
           const pct = !pending && r.max ? (r.score / r.max) * 100 : null;
           return h('tr', null, own ? h('td', null, r.n ? h('b', null, r.n) : h('span', { class: 'muted' }, '(không rõ tên)')) : null,
-            h('td', null, pending ? h('span', { class: 'muted' }, '—') : h('b', { class: pctClass(pct) }, `${r.score}/${r.max}`)),
+            h('td', null, pending ? h('span', { class: 'muted' }, '—') : h('b', { class: pctClass(pct) }, `${fmtScore(r.score)}/${fmtScore(r.max)}`)),
             h('td', { class: 'muted' }, fmtDate(r.at)), h('td', null, status(r)),
             h('td', null, r.id ? h('a', { class: 'btn small', href: openHref(r) }, '👁 Xem chi tiết') : null));
         }))),
@@ -113,6 +113,7 @@ export async function shareHistoryPage(ctx, sid) {
         h('p', { class: 'muted' }, d.share.title, d.share.subject ? ` • ${d.share.subject}` : '', own ? ' • Bài nộp của tất cả sinh viên' : ' • Tất cả bài bạn đã nộp vào bài này')),
       d.share.enabled || !own ? h('a', { class: 'btn primary', href: `#/s/${sid}/play` }, '✏️ Làm bài') : h('span', { class: 'badge' }, 'Đã tắt chia sẻ')),
     h('div', { class: 'stats' }, stat(d.stats.total, own ? 'Tổng bài nộp' : 'Số lần đã nộp'), own ? stat(d.stats.students, 'Số sinh viên đã nộp') : null, d.stats.pending ? stat(d.stats.pending, 'Chờ AI chấm') : null, stat(d.stats.best == null ? '—' : `${d.stats.best} / 10`, 'Điểm cao nhất (thang 10)')),
+    h('p', { class: 'muted' }, 'Ghi chú: IELTS, tự luận và trắc nghiệm dùng chung một quy tắc. Phổ điểm hiện điểm của tất cả người làm. Người tạo bài xem được tên và bài làm của mọi người; người làm chỉ xem được bài của mình, điểm của người khác hiện ẩn danh.'),
     scoreChart({ isOwner: own, points: d.points, onOpen: (p) => ctx.go(own && !p.m ? `/s/${sid}/submission/${p.id}` : `/submission/${p.id}`) }),
     search, listHost);
 }

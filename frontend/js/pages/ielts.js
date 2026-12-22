@@ -5,7 +5,8 @@ import { promptPicker } from './prompts.js';
 import { mountIeltsEditor } from '../../legacy/ieltsEditor.js';
 import { mountIeltsTake } from '../../legacy/ieltsTake.js';
 import { uploadAudio, loadAudio, lockAudio } from '../../legacy/ieltsAudio.js';
-import { renderIeltsResult } from '../../legacy/ieltsResult.js';
+import { historyBtnHtml, historyTarget } from '../historyBtn.js';
+import { renderIeltsResult, showIeltsScore } from '../../legacy/ieltsResult.js';
 import { renderIeltsReview } from '../../legacy/ieltsReview.js';
 
 /* Bài thi IELTS (Listening / Reading / Writing; Speaking đang bảo trì) — chuyển từ bản luyen-thi-cntt-utc-mnha:
@@ -101,7 +102,7 @@ export async function ieltsEditorPage(ctx, id) {
 }
 
 // ───────────────────────── LÀM BÀI ─────────────────────────
-function takeHtml(item, view) {
+function takeHtml(item, view, hist) {
   const secs = view.sections || []; let totalQ = 0;
   secs.forEach((s) => (s.parts || []).forEach((p) => p.groups.forEach((g) => { totalQ += g.questions.length; })));
   const untimed = item.duration === null, duration = untimed ? null : (item.duration || 20);
@@ -112,6 +113,7 @@ function takeHtml(item, view) {
   return `
   <div class="lesson-page">
     <a href="#/" class="ie-back">← Quay lại luyện tập</a>
+    ${historyBtnHtml(hist.href, hist.owner)}
     <div class="lesson-header"><div class="ie-logo-head"><img src="${LOGO}" alt="IELTS"><div class="ie-titles"><h1>${esc(item.title)}</h1><p>Bài thi IELTS • ${secs.length} kỹ năng • ${totalQ} mục</p></div></div></div>
     <div class="ie-start" id="ieStart">
       <img src="${LOGO}" alt="IELTS"><h2>${esc(item.title)}</h2>
@@ -152,7 +154,7 @@ export async function ieltsPracticePage(ctx, id, opts = {}) {
   if (shared) imageCtx.share = shared;
   if (item.kind !== 'ielts') { ctx.go(`/quiz/${id}`); return h('div'); }
   const sess = (() => { try { return JSON.parse(localStorage.getItem('utc.auth.v2') || '{}'); } catch { return {}; } })();
-  const root = h('div'); root.innerHTML = takeHtml(item, item.view);
+  const root = h('div'); root.innerHTML = takeHtml(item, item.view, { href: historyTarget({ type: 'quiz', id, shareId: shared, ownShareId: item.shareId }), owner: shared ? !!opts.isOwner : !!item.shareId });
   const startedAt = new Date().toISOString();
   const subKey = 'utc.ieltssub.' + id;           // id = id bài (hoặc id link chia sẻ)
   const subId = (() => { let v = null; try { v = localStorage.getItem(subKey); } catch { /* bỏ qua */ } if (!v) { v = newId(); try { localStorage.setItem(subKey, v); } catch { /* bỏ qua */ } } return v; })();
@@ -207,7 +209,7 @@ export async function ieltsPracticePage(ctx, id, opts = {}) {
 export function ieltsView(s, set, aiInfo, { readOnly = false, analysis = [] } = {}) {
   const r = s.result || {};
   const full = !!(s.snapshot && s.snapshot.ielts && Array.isArray(s.snapshot.ielts.sections));   // bài nộp có lưu đủ đề → xem lại đủ câu hỏi / đáp án / giải thích
-  const head = h('div', { class: 'ie-logo-head' }, h('img', { src: LOGO, alt: 'IELTS', style: 'height:40px' }), h('div', { class: 'ie-titles' }, h('h2', { style: 'margin:0' }, s.title || 'Bài IELTS'), h('p', { class: 'muted', style: 'margin:2px 0 0' }, 'Điểm ' + (s.score == null ? '—' : s.score) + ' / ' + (s.max == null ? '—' : s.max))));
+  const head = h('div', { class: 'ie-logo-head' }, h('img', { src: LOGO, alt: 'IELTS', style: 'height:40px' }), h('div', { class: 'ie-titles' }, h('h2', { style: 'margin:0' }, s.title || 'Bài IELTS'), h('p', { class: 'muted', style: 'margin:2px 0 0' }, 'Điểm ' + (s.score == null ? '—' : showIeltsScore(r.scoreFrac || s.score)) + ' / ' + (s.max == null ? '—' : showIeltsScore(r.maxScoreFrac || s.max)))));
   const body = h('div', { class: full ? 'ier-wrap' : 'result-body' });
   if (full) renderIeltsReview(body, s, { imageUrl });
   else renderIeltsResult(body, { result: r, writingAi: s.writingAi || {}, writingAiErrors: s.writingAiErrors || {} });

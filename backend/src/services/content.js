@@ -172,7 +172,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     try { name = String((nameFn && (await nameFn())) || '').slice(0, 60); } catch { name = ''; }
     let cur = sub;
     if (cur.inShare !== sid) cur = (await store.update('data', subPath(uid, sub.id), (x) => { if (!x) return undefined; x.inShare = sid; return x; }, { message: `in-share ${sub.id}` })) || { ...sub, inShare: sid };
-    await recordResult(sid, { id: sub.id, uid, n: name, at: cur.submittedAt, score: cur.score == null ? null : cur.score, max: cur.max });
+    await recordResult(sid, { id: sub.id, uid, n: name, at: cur.submittedAt, score: cur.score == null ? null : cur.score, max: cur.max, w: (cur.result && cur.result.manualPending) || 0 });
     return cur;
   }
 
@@ -229,7 +229,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
       return s;
     }, { message: `grade ${id}` });
     if (next.score != null) await patchIndexSub(uid, id, next.score, next.max);
-    if (next.inShare && next.score != null) await setResultScore(next.inShare, { id, uid, n: '', at: next.submittedAt, score: next.score, max: next.max, by: aiBy(next.ai) }).catch(() => {});
+    if (next.inShare && next.score != null) await setResultScore(next.inShare, { id, uid, n: '', at: next.submittedAt, score: next.score, max: next.max, w: next.result.manualPending || 0, by: aiBy(next.ai) }).catch(() => {});
     return next;
   }
 
@@ -489,7 +489,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
       if (!d) return undefined;
       d.results = d.results || [];
       const r = d.results.find((x) => x.id === entry.id && x.uid === entry.uid);
-      if (r) { r.score = entry.score; r.max = entry.max; if (!r.n && entry.n) r.n = entry.n; if (entry.by) r.by = entry.by; }
+      if (r) { r.score = entry.score; r.max = entry.max; if (entry.w !== undefined) r.w = entry.w; if (!r.n && entry.n) r.n = entry.n; if (entry.by) r.by = entry.by; }
       else d.results.push(entry);
       if (d.results.length > MAX_SHARE_RESULTS) d.results = d.results.slice(-MAX_SHARE_RESULTS);
       return d;
@@ -505,7 +505,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
     const dup = await store.read('data', subPath(uid, id), { fresh: true });
     if (dup) {
       if (dup.data.shareId !== sid) throw new HttpError(409, 'Mã bài nộp đã được dùng', 'EXISTS');
-      await recordResult(sid, { id, uid, n: String(name || '').slice(0, 60), at: dup.data.submittedAt, score: dup.data.score, max: dup.data.max });
+      await recordResult(sid, { id, uid, n: String(name || '').slice(0, 60), at: dup.data.submittedAt, score: dup.data.score, max: dup.data.max, w: (dup.data.result && dup.data.result.manualPending) || 0 });
       return dup.data;                                              // client retry → idempotent
     }
     const item = await sharedItem(doc);
@@ -544,7 +544,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
       const it = idx.items[doc.itemId]; if (it) { it.attempts = (it.attempts || 0) + 1; it.lastAt = sub.submittedAt; if (pct != null && (it.bestPct == null || pct > it.bestPct)) it.bestPct = pct; }
       return idx;
     }, { message: `index ${uid}`, defaultValue: emptyIndex() });
-    await recordResult(sid, { id, uid, n: String(name || '').slice(0, 60), at: sub.submittedAt, score: sub.score, max: sub.max });
+    await recordResult(sid, { id, uid, n: String(name || '').slice(0, 60), at: sub.submittedAt, score: sub.score, max: sub.max, w: (sub.result && sub.result.manualPending) || 0 });
     return sub;
   }
 
@@ -599,7 +599,7 @@ function createContent({ cfg, store, images, fetchImpl, lookup }) {
       if (isOwner) { pt.n = r.n || ''; if (r.by) pt.by = r.by; }
       return pt;
     }).filter((p) => !Number.isNaN(p.t)).sort((a, b) => a.t - b.t).slice(-5000);
-    const rows = visible.map((r) => ({ id: r.id, m: r.uid === uid ? 1 : 0, n: isOwner ? r.n : undefined, at: r.at, score: r.score == null ? null : r.score, max: r.max })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const rows = visible.map((r) => ({ id: r.id, m: r.uid === uid ? 1 : 0, n: isOwner ? r.n : undefined, at: r.at, score: r.score == null ? null : r.score, max: r.max, w: r.w || 0 })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
     const scored = rows.filter((r) => r.score != null).map((r) => (r.max ? (r.score / r.max) * 10 : 0));
     return {
       share: { id: sid, itemId: doc.itemId, type: shareType(doc), title: doc.title, subject: doc.subject, isOwner, enabled: doc.enabled !== false },

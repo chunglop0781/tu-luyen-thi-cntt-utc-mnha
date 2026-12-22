@@ -32,6 +32,7 @@ export function toast(msg, kind = 'info', ms = 4000) {
 
 export const fmtDate = (iso) => { try { return new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }); } catch { return ''; } };
 export const fmtDur = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}p${String(s % 60).padStart(2, '0')}s`; };
+export const fmtScore = (v) => (v == null ? '—' : Math.round(Number(v) * 100) / 100);
 export const pctClass = (p) => (p == null ? '' : p >= 80 ? 'good' : p >= 50 ? 'mid' : 'low');
 
 /** Hiển thị văn bản có token ảnh [img:ID] (ảnh mã hoá tải qua API). */
